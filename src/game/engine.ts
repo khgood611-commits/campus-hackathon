@@ -1,6 +1,5 @@
 import {
   H,
-  INK,
   W,
   WATER,
   bridge,
@@ -65,6 +64,15 @@ export const createGame = (mount: HTMLElement): Game => {
   const ctx = canvas.getContext('2d')!
   ctx.imageSmoothingEnabled = false
   mount.appendChild(canvas)
+
+  // 글자 전용 레이어.
+  // 아래 캔버스는 저해상도로 그린 뒤 픽셀 확대를 하기 때문에, 거기에 한글을 그리면
+  // 자음·모음이 1~2픽셀로 뭉개진 채 확대돼 깨져 보인다. 이름표만 화면 해상도
+  // 그대로인 레이어에 따로 그린다.
+  const tagCanvas = document.createElement('canvas')
+  tagCanvas.className = 'tag-canvas'
+  const tctx = tagCanvas.getContext('2d')!
+  mount.appendChild(tagCanvas)
 
   const world = buildWorld()
   const { map, boxes, sprites, places } = world
@@ -191,11 +199,18 @@ export const createGame = (mount: HTMLElement): Game => {
 
   /* ---------------- 화면 ---------------- */
 
+  let dpr = 1
+
   const resize = () => {
     zoom = Math.max(1.3, Math.min(innerWidth / 244, innerHeight / 240, 4.3))
     canvas.width = Math.ceil(innerWidth / zoom)
     canvas.height = Math.ceil(innerHeight / zoom)
     ctx.imageSmoothingEnabled = false
+
+    dpr = Math.min(devicePixelRatio || 1, 2)
+    tagCanvas.width = Math.ceil(innerWidth * dpr)
+    tagCanvas.height = Math.ceil(innerHeight * dpr)
+    tctx.setTransform(dpr, 0, 0, dpr, 0, 0)
   }
   resize()
   addEventListener('resize', resize)
@@ -308,34 +323,62 @@ export const createGame = (mount: HTMLElement): Game => {
 
   /* ---------------- 이름표 ---------------- */
 
-  const tag = (c: Ctx, a: number, b: number, text: string, color?: string) => {
-    c.font = 'bold 8px sans-serif'
-    c.textAlign = 'center'
-    const w = Math.ceil(c.measureText(text).width / 2) + 5
-    R(c, a - w, b - 9, 2 * w, 13, INK)
-    R(c, a - 1, b + 4, 3, 2, INK)
-    c.fillStyle = color ?? '#fff7d8'
-    c.fillText(text, a, b + 1)
-    c.textAlign = 'left'
+  /** 월드 좌표 -> 화면 CSS 픽셀 */
+  const toScreen = (wx: number, wy: number) => ({
+    x: (wx - camX) * (innerWidth / canvas.width),
+    y: (wy - camY) * (innerHeight / canvas.height),
+  })
+
+  const roundRect = (c: Ctx, x: number, y: number, w: number, h: number, r: number) => {
+    c.beginPath()
+    c.moveTo(x + r, y)
+    c.arcTo(x + w, y, x + w, y + h, r)
+    c.arcTo(x + w, y + h, x, y + h, r)
+    c.arcTo(x, y + h, x, y, r)
+    c.arcTo(x, y, x + w, y, r)
+    c.closePath()
+  }
+
+  /** 이름표 — 확대되지 않는 레이어에 그려야 한글이 깨지지 않는다 */
+  const tag = (wx: number, wy: number, text: string, color = '#fff7d8', size = 10) => {
+    const { x, y } = toScreen(wx, wy)
+    if (x < -120 || y < -40 || x > innerWidth + 120 || y > innerHeight + 40) return
+    tctx.font = `600 ${size}px system-ui, sans-serif`
+    tctx.textAlign = 'center'
+    tctx.textBaseline = 'middle'
+    const w = tctx.measureText(text).width + 12
+    const h = size + 8
+    tctx.fillStyle = '#372942e6'
+    roundRect(tctx, x - w / 2, y - h / 2, w, h, h / 2)
+    tctx.fill()
+    tctx.fillStyle = color
+    tctx.fillText(text, x, y + 0.5)
   }
 
   /** 건물 이름표 아래 진척도 바 */
-  const placeBar = (c: Ctx, p: Place) => {
+  const placeBar = (p: Place) => {
     const roles = PLACE_ROLES[p.id]
     if (!roles) return
     const subs = state.project.topics.flatMap((tp) => tp.subs).filter((s) => roles.includes(s.role))
     if (!subs.length) return
     const v = subs.reduce((a, s) => a + subProgress(s.id), 0) / subs.length
-    const a = p.x
-    const b = p.y - 62
-    R(c, a - 20, b, 40, 5, INK)
-    R(c, a - 18, b + 1, 36, 3, '#5c4a63')
-    R(c, a - 18, b + 1, Math.round(36 * v), 3, p.roof)
-    c.font = 'bold 7px sans-serif'
-    c.textAlign = 'center'
-    c.fillStyle = '#fff7d8'
-    c.fillText(`${Math.round(v * 100)}%`, a, b + 13)
-    c.textAlign = 'left'
+    const { x, y } = toScreen(p.x, p.y - 60)
+    if (x < -120 || x > innerWidth + 120) return
+
+    const w = 52
+    const hh = 9
+    tctx.fillStyle = '#372942e6'
+    roundRect(tctx, x - w / 2, y - hh / 2, w, hh, hh / 2)
+    tctx.fill()
+    tctx.fillStyle = p.roof
+    roundRect(tctx, x - w / 2 + 2, y - hh / 2 + 2, Math.max(3, (w - 4) * v), hh - 4, 2)
+    tctx.fill()
+
+    tctx.font = '600 9px system-ui, sans-serif'
+    tctx.textAlign = 'center'
+    tctx.textBaseline = 'middle'
+    tctx.fillStyle = '#fff7d8'
+    tctx.fillText(`${Math.round(v * 100)}%`, x, y + 12)
   }
 
   /* ---------------- 꽃잎 ---------------- */
@@ -413,20 +456,6 @@ export const createGame = (mount: HTMLElement): Game => {
       R(c, X + 1, Y - 1, 2, 1, '#ffe1cb')
     }
 
-    // 건물 이름표 + 진척도
-    for (const p of places) {
-      tag(c, p.x, p.y - 72, p.name)
-      placeBar(c, p)
-    }
-
-    // 팀원 이름표 · 현재 작업
-    for (const n of npcs) {
-      const m = memberById(n.id)
-      if (!m) continue
-      tag(c, n.x, n.y - 34, m.name, m.avatarColor)
-      if (m.status) tag(c, n.x, n.y - 48, m.status)
-    }
-
     // 드래그 조이스틱
     if (drag?.active) {
       const a = camX + (drag.a * canvas.width) / innerWidth
@@ -437,6 +466,20 @@ export const createGame = (mount: HTMLElement): Game => {
     }
 
     c.restore()
+
+    /* 글자 레이어 — 확대 없이 화면 해상도 그대로 그린다 */
+    tctx.clearRect(0, 0, innerWidth, innerHeight)
+    for (const p of places) {
+      tag(p.x, p.y - 74, p.name, '#fff7d8', 11)
+      placeBar(p)
+    }
+    for (const n of npcs) {
+      const m = memberById(n.id)
+      if (!m) continue
+      tag(n.x, n.y - 36, m.name, m.avatarColor, 10)
+      if (m.status) tag(n.x, n.y - 54, m.status, '#e8dcc0', 9)
+    }
+
     raf = requestAnimationFrame(draw)
   }
   raf = requestAnimationFrame(draw)
@@ -462,6 +505,7 @@ export const createGame = (mount: HTMLElement): Game => {
       removeEventListener('blur', stop)
       removeEventListener('resize', resize)
       canvas.remove()
+      tagCanvas.remove()
     },
   }
 }

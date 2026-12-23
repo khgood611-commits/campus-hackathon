@@ -33,7 +33,7 @@ body {
   overflow: hidden;
   background: var(--sea);
   color: var(--text);
-  font: bold 14px system-ui, -apple-system, 'Pretendard Variable', Pretendard, sans-serif;
+  font: bold 13px system-ui, -apple-system, 'Pretendard Variable', Pretendard, sans-serif;
   -webkit-font-smoothing: antialiased;
   overscroll-behavior: none;
 }
@@ -90,7 +90,7 @@ button {
   border: 2px solid var(--ink);
   background: var(--cream);
   border-radius: 11px;
-  padding: 8px 14px;
+  padding: 7px 13px;
   box-shadow: 0 3px #412c4f44;
 }
 button:active {
@@ -186,7 +186,7 @@ small {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  font-size: 13px;
+  font-size: 12px;
 }
 .hud .dday {
   color: var(--amber);
@@ -221,8 +221,8 @@ small {
   bottom: max(22px, env(safe-area-inset-bottom));
   left: 50%;
   transform: translateX(-50%);
-  padding: 9px 15px;
-  font-size: 12px;
+  padding: 8px 14px;
+  font-size: 11px;
   font-weight: 600;
   max-width: calc(100vw - 28px);
   text-align: center;
@@ -250,8 +250,8 @@ small {
   letter-spacing: 0.06em;
 }
 .place-dlg h2 {
-  margin: 2px 0 14px;
-  font-size: 21px;
+  margin: 2px 0 13px;
+  font-size: 18px;
 }
 .dlg-body {
   overflow-y: auto;
@@ -508,7 +508,7 @@ small {
   padding: 4px 0 12px;
 }
 .lvbig b {
-  font-size: 27px;
+  font-size: 24px;
   color: var(--amber);
 }
 .lvbig .bar {
@@ -590,11 +590,11 @@ small {
 }
 .sheet h1 {
   margin: 0 0 4px;
-  font-size: clamp(26px, 5vw, 36px);
+  font-size: clamp(23px, 4.4vw, 31px);
 }
 .sheet h2 {
   margin: 0 0 4px;
-  font-size: 20px;
+  font-size: 18px;
 }
 .sheet h3 {
   font-size: 14px;
@@ -603,7 +603,7 @@ small {
 .tagline {
   color: var(--pink);
   margin: 0 0 16px;
-  font-size: 15px;
+  font-size: 14px;
 }
 
 .field {
@@ -767,4 +767,13 @@ small {
     padding: 18px;
     max-height: 88vh;
   }
+}
+
+/* 이름표 레이어 — 픽셀 확대를 하지 않아 한글이 또렷하게 나온다 */
+.tag-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
 }
