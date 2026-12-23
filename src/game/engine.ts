@@ -1,54 +1,63 @@
-import { TILE } from './pixel'
-import { T, getAtlas } from './tiles'
-import { CH_H, CH_W, DIRS, type Dir, type Look, getCharSheet, makeCloud } from './sprites'
 import {
-  OVERWORLD,
-  buildInterior,
-  buildOverworld,
-  canWalk,
-  portalAt,
-  type GameMap,
-  type MapObject,
-} from './map'
-import { roleMeta } from '../state/roles'
+  H,
+  INK,
+  W,
+  WATER,
+  bridge,
+  buildWorld,
+  ellipse as D,
+  land,
+  rect as R,
+  type Box,
+  type Place,
+  type Sprite,
+} from './world'
+import { drawCat, type CatLook } from './char'
+import { myCat, npcCat } from '../state/progress'
 import { memberById, state, subProgress } from '../state/store'
-import { myLook } from '../state/progress'
+import type { RoleKey } from '../state/types'
 
 /**
- * 2D 탑다운 게임 루프.
+ * 봄섬 게임 루프.
  *
- * 캔버스를 저해상도(논리 픽셀)로 잡고 CSS로 확대해서 픽셀을 보존한다.
- * 320x240 안팎으로 그린 걸 3~5배로 띄우는 식이라, 매 프레임 그리는 양이 적다.
+ * 조작은 세 가지를 모두 받는다 — 키보드(WASD/방향키), 드래그 조이스틱,
+ * 그리고 길을 탭하면 BFS 로 경로를 찾아 걸어간다(모바일에서 가장 편하다).
  */
 
-export interface Actor {
-  id: string
-  x: number
-  y: number
-  dir: Dir
-  look: Look
-  name: string
-  color: string
-  /** 머리 위 말풍선 */
-  say?: string
-  moving: boolean
-  anim: number
-  /** NPC 가 걸어갈 목표 */
-  tx?: number
-  ty?: number
+type Ctx = CanvasRenderingContext2D
+
+/** 건물별로 보여줄 진척도 — 해당 역할의 소주제 평균 */
+const PLACE_ROLES: Record<string, RoleKey[]> = {
+  files: ['planning'],
+  hall: ['pm'],
+  deck: ['deck', 'present'],
+  studio: ['frontend', 'backend', 'design'],
 }
 
 export interface Game {
   canvas: HTMLCanvasElement
-  /** 현재 맵이 바뀔 때 알림 (UI가 탭을 바꾸는 데 쓴다) */
-  onEnter: (fn: (mapId: string, name: string) => void) => void
-  /** 가까운 대상 안내 문구가 바뀔 때 */
-  onHint: (fn: (text: string | null) => void) => void
-  attachStick: (el: HTMLElement) => void
+  /** 건물 앞에 섰을 때 / 벗어났을 때 */
+  onNear: (fn: (p: Place | null) => void) => void
+  /** 바깥에서 '열기'를 눌렀을 때 쓰라고 현재 대상을 알려준다 */
+  current: () => Place | null
+  /** 패널이 열려 있는 동안은 조작을 멈춘다 */
+  setPaused: (v: boolean) => void
+  recenter: () => void
   destroy: () => void
 }
 
-const SPEED = 62
+interface Npc {
+  id: string
+  x: number
+  y: number
+  dir: number
+  look: CatLook
+  moving: boolean
+  phase: number
+  tx: number
+  ty: number
+  wait: number
+}
 
 export const createGame = (mount: HTMLElement): Game => {
   const canvas = document.createElement('canvas')
@@ -57,416 +66,402 @@ export const createGame = (mount: HTMLElement): Game => {
   ctx.imageSmoothingEnabled = false
   mount.appendChild(canvas)
 
-  const atlas = getAtlas()
-  const cloud = makeCloud()
+  const world = buildWorld()
+  const { map, boxes, sprites, places } = world
 
-  const maps = new Map<string, GameMap>()
-  maps.set(OVERWORLD, buildOverworld())
-  for (const k of ['hall', 'studio', 'gallery', 'room']) maps.set(k, buildInterior(k))
+  let x = 260
+  let y = 250
+  let camX = 0
+  let camY = 0
+  let zoom = 2
+  let t = 0
+  let last = 0
+  let dir = 0
+  let moving = false
+  let paused = false
 
-  // 실내 출구는 마을의 해당 건물 문 앞으로 돌려보낸다
-  const village = maps.get(OVERWORLD)!
-  for (const p of village.portals) {
-    const inner = maps.get(p.to)
-    if (!inner) continue
-    // 실내 입장 지점: 출구 매트 바로 위
-    const exit = inner.portals[0]
-    p.spawn = { x: exit.x + TILE / 2, y: exit.y - 2 }
-    exit.spawn = { x: p.x + TILE / 2, y: p.y + p.h + 6 }
+  let path: [number, number][] = []
+  let drag: { id: number; a: number; b: number; u: number; w: number; active: boolean } | null = null
+  const keys: Record<string, 1> = {}
+
+  let near: Place | null = null
+  const nearListeners: ((p: Place | null) => void)[] = []
+
+  /* ---------------- 충돌 ---------------- */
+
+  const hitsBox = (a: number, b: number) =>
+    boxes.some(([l, u, r, d]: Box) => a >= l - 3 && a <= r + 3 && b >= u - 2 && b <= d + 2)
+
+  const ok = (a: number, b: number): boolean =>
+    (bridge(a, b) || (land(a, b) && land(a - 5, b) && land(a + 5, b) && land(a, b + 5) && land(a, b - 4))) &&
+    !hitsBox(a, b)
+
+  /* ---------------- 길찾기 ---------------- */
+
+  /** 4px 격자 위에서 너비 우선 탐색. 건물을 누르면 문 앞으로 보정한다. */
+  const route = (a: number, b: number) => {
+    const door = places.find((p) => Math.abs(p.x - a) < 44 && b >= p.y - 90 && b < p.y + 8)
+    if (door) {
+      a = door.x
+      b = door.y + 12
+    }
+    const start = Math.round(y / 4) * W + Math.round(x / 4)
+    const q = [start]
+    const prev = new Map<number, number>([[start, -1]])
+    let best = start
+    let dist = Infinity
+
+    for (let k = 0; k < q.length; k++) {
+      const z = q[k]
+      const X = (z % W) * 4
+      const Y = Math.floor(z / W) * 4
+      const d = (X - a) ** 2 + (Y - b) ** 2
+      if (d < dist) {
+        dist = d
+        best = z
+        if (d <= 8) break
+      }
+      for (const j of [1, -1, W, -W]) {
+        const h = z + j
+        if (!prev.has(h) && ok((h % W) * 4, Math.floor(h / W) * 4)) {
+          prev.set(h, z)
+          q.push(h)
+        }
+      }
+    }
+
+    path = []
+    while (best !== start) {
+      path.push([(best % W) * 4, Math.floor(best / W) * 4])
+      best = prev.get(best)!
+    }
   }
 
-  let map = village
-  let scale = 3
+  /* ---------------- 입력 ---------------- */
 
-  /* ----- 등장인물 ----- */
-
-  const player: Actor = {
-    id: 'me',
-    x: 22 * TILE + 8,
-    y: 31 * TILE,
-    dir: 'up',
-    look: myLook,
-    name: '나',
-    color: '#7cf3c4',
-    moving: false,
-    anim: 0,
+  const stop = () => {
+    for (const k of Object.keys(keys)) delete keys[k]
+    drag = null
+    path = []
   }
 
-  const npcs: Actor[] = state.members
-    .filter((m) => !m.isMe)
-    .map((m, i) => ({
-      id: m.id,
-      x: (18 + i * 3) * TILE,
-      y: (20 + (i % 2) * 2) * TILE,
-      dir: 'down' as Dir,
-      look: {
-        skin: '#f2cfa8',
-        hair: ['#8a4b2a', '#3b2b22', '#d9a62c'][i % 3],
-        shirt: m.avatarColor,
-        pants: '#3a4668',
-      },
-      name: m.name,
-      color: m.avatarColor,
-      moving: false,
-      anim: 0,
-    }))
-
-  const actorsOn = (id: string) => (id === OVERWORLD ? [player, ...npcs] : [player])
-
-  /* ----- 입력 ----- */
-
-  const keys = new Set<string>()
-  const stick = { x: 0, y: 0 }
-
-  /** 입력란에 타이핑 중일 때는 캐릭터가 같이 움직이면 안 된다 */
-  const typing = (e: Event) => {
-    const t = e.target as HTMLElement | null
-    return !!t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)
+  const typingIn = (e: Event) => {
+    const el = e.target as HTMLElement | null
+    return !!el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable)
   }
 
   const onKeyDown = (e: KeyboardEvent) => {
-    if (typing(e)) return
-    if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', ' '].includes(e.key)) e.preventDefault()
-    keys.add(e.key.toLowerCase())
+    if (paused || typingIn(e)) return
+    const k = e.key.toLowerCase()
+    if (['w', 'a', 's', 'd', 'arrowleft', 'arrowright', 'arrowup', 'arrowdown'].includes(k)) {
+      e.preventDefault()
+      keys[k] = 1
+      path = []
+    }
   }
-  const onKeyUp = (e: KeyboardEvent) => keys.delete(e.key.toLowerCase())
-  const onBlur = () => keys.clear()
+  const onKeyUp = (e: KeyboardEvent) => delete keys[e.key.toLowerCase()]
   addEventListener('keydown', onKeyDown)
   addEventListener('keyup', onKeyUp)
-  addEventListener('blur', onBlur)
+  addEventListener('blur', stop)
 
-  const axis = () => {
-    let ax = stick.x
-    let ay = stick.y
-    if (keys.has('a') || keys.has('arrowleft')) ax -= 1
-    if (keys.has('d') || keys.has('arrowright')) ax += 1
-    if (keys.has('w') || keys.has('arrowup')) ay -= 1
-    if (keys.has('s') || keys.has('arrowdown')) ay += 1
-    const len = Math.hypot(ax, ay)
-    return len > 1 ? { x: ax / len, y: ay / len } : { x: ax, y: ay }
+  canvas.onpointerdown = (e) => {
+    if (paused) return
+    canvas.setPointerCapture(e.pointerId)
+    drag = { id: e.pointerId, a: e.clientX, b: e.clientY, u: 0, w: 0, active: false }
+    path = []
+  }
+  canvas.onpointermove = (e) => {
+    if (drag && drag.id === e.pointerId) {
+      drag.u = e.clientX - drag.a
+      drag.w = e.clientY - drag.b
+      if (Math.hypot(drag.u, drag.w) > 9) drag.active = true
+    }
+  }
+  canvas.onpointerup = (e) => {
+    if (drag && drag.id === e.pointerId) {
+      // 끌지 않고 톡 눌렀으면 그 지점으로 길을 찾아 걸어간다
+      if (!drag.active)
+        route(camX + (drag.a * canvas.width) / innerWidth, camY + (drag.b * canvas.height) / innerHeight)
+      drag = null
+    }
+  }
+  canvas.onpointercancel = () => {
+    drag = null
   }
 
-  /* ----- 화면 크기 ----- */
+  /* ---------------- 화면 ---------------- */
 
   const resize = () => {
-    const w = innerWidth
-    const h = innerHeight
-    scale = Math.max(2, Math.min(5, Math.round(Math.min(w / 340, h / 250))))
-    canvas.width = Math.ceil(w / scale)
-    canvas.height = Math.ceil(h / scale)
+    zoom = Math.max(1.3, Math.min(innerWidth / 244, innerHeight / 240, 4.3))
+    canvas.width = Math.ceil(innerWidth / zoom)
+    canvas.height = Math.ceil(innerHeight / zoom)
     ctx.imageSmoothingEnabled = false
   }
   resize()
   addEventListener('resize', resize)
 
-  /* ----- 전환 ----- */
+  /* ---------------- 팀원 ---------------- */
 
-  let fade = 0 // 1 = 완전히 어두움
-  let pending: { to: string; x: number; y: number } | null = null
-  let portalLock = 0
+  const npcs: Npc[] = state.members
+    .filter((m) => !m.isMe)
+    .map((m, i) => ({
+      id: m.id,
+      x: 230 + i * 30,
+      y: 258 + (i % 2) * 26,
+      dir: 0,
+      look: npcCat(m.avatarColor, i),
+      moving: false,
+      phase: Math.random() * 6,
+      tx: 230 + i * 30,
+      ty: 258,
+      wait: Math.random() * 3,
+    }))
 
-  const enterListeners: ((id: string, name: string) => void)[] = []
-  const hintListeners: ((t: string | null) => void)[] = []
-  let lastHint: string | null = null
+  const stepNpcs = (dt: number) => {
+    for (const n of npcs) {
+      n.wait -= dt
+      const dx = n.tx - n.x
+      const dy = n.ty - n.y
+      const len = Math.hypot(dx, dy)
 
-  const go = (to: string, x: number, y: number) => {
-    pending = { to, x, y }
-    fade = 0.001
-  }
-
-  /* ----- 그리기 ----- */
-
-  const cam = { x: 0, y: 0 }
-
-  const drawGround = (t: number) => {
-    const x0 = Math.max(0, Math.floor(cam.x / TILE))
-    const y0 = Math.max(0, Math.floor(cam.y / TILE))
-    const x1 = Math.min(map.w - 1, Math.ceil((cam.x + canvas.width) / TILE))
-    const y1 = Math.min(map.h - 1, Math.ceil((cam.y + canvas.height) / TILE))
-    const waterFrame = Math.floor(t * 2) % 2
-
-    for (let ty = y0; ty <= y1; ty++)
-      for (let tx = x0; tx <= x1; tx++) {
-        let id = map.ground[ty * map.w + tx]
-        if (id === T.WATER && waterFrame) id = T.WATER2
-        ctx.drawImage(
-          atlas,
-          id * TILE,
-          0,
-          TILE,
-          TILE,
-          tx * TILE - cam.x,
-          ty * TILE - cam.y,
-          TILE,
-          TILE,
-        )
+      if (len < 3) {
+        n.moving = false
+        if (n.wait <= 0) {
+          // 다음 목적지를 근처에서 고른다 (땅 위인지 확인)
+          for (let k = 0; k < 8; k++) {
+            const cx = n.x + (Math.random() - 0.5) * 120
+            const cy = n.y + (Math.random() - 0.5) * 90
+            if (ok(cx, cy)) {
+              n.tx = cx
+              n.ty = cy
+              break
+            }
+          }
+          n.wait = 2 + Math.random() * 4
+        }
+        continue
       }
-  }
 
-  const drawActor = (a: Actor) => {
-    const sheet = getCharSheet(a.look)
-    const di = DIRS.indexOf(a.dir)
-    const frame = a.moving ? 1 + (Math.floor(a.anim) % 2) : 0
-    const x = Math.round(a.x - CH_W / 2 - cam.x)
-    const y = Math.round(a.y - CH_H - cam.y)
-
-    // 발밑 그림자
-    ctx.fillStyle = 'rgba(28,36,24,0.25)'
-    ctx.beginPath()
-    ctx.ellipse(x + CH_W / 2, y + CH_H - 1, 6, 2.5, 0, 0, Math.PI * 2)
-    ctx.fill()
-
-    ctx.drawImage(sheet, frame * CH_W, di * CH_H, CH_W, CH_H, x, y, CH_W, CH_H)
-  }
-
-  /** 이름표 · 말풍선은 캐릭터 위에 작게 */
-  const drawTag = (a: Actor) => {
-    const x = Math.round(a.x - cam.x)
-    const y = Math.round(a.y - CH_H - cam.y) - 4
-
-    ctx.font = '6px monospace'
-    ctx.textAlign = 'center'
-    const label = a.name
-    const w = ctx.measureText(label).width + 6
-
-    ctx.fillStyle = 'rgba(16,20,32,0.72)'
-    ctx.fillRect(x - w / 2, y - 7, w, 8)
-    ctx.fillStyle = a.color
-    ctx.fillText(label, x, y - 1)
-
-    if (a.say) {
-      ctx.font = '6px monospace'
-      const bw = ctx.measureText(a.say).width + 8
-      ctx.fillStyle = 'rgba(16,20,32,0.86)'
-      ctx.fillRect(x - bw / 2, y - 18, bw, 9)
-      ctx.fillStyle = '#e8edf7'
-      ctx.fillText(a.say, x, y - 11)
-    }
-    ctx.textAlign = 'left'
-  }
-
-  /** 작업실 책상 위 진척도 바 */
-  const drawDeskProgress = () => {
-    if (!map.roleDesks) return
-    for (const d of map.roleDesks) {
-      const subs = state.project.topics.flatMap((tp) => tp.subs).filter((s) => s.role === d.role)
-      const v = subs.length ? subs.reduce((a, s) => a + subProgress(s.id), 0) / subs.length : 0
-      const meta = roleMeta(d.role)
-      const x = Math.round(d.x - cam.x) - 16
-      const y = Math.round(d.y - cam.y) - 30
-
-      ctx.fillStyle = 'rgba(16,20,32,0.8)'
-      ctx.fillRect(x - 1, y - 1, 34, 7)
-      ctx.fillStyle = '#2b3350'
-      ctx.fillRect(x, y, 32, 5)
-      ctx.fillStyle = meta.color
-      ctx.fillRect(x, y, Math.round(32 * v), 5)
+      const step = dt * 34
+      const vx = (dx / len) * step
+      const vy = (dy / len) * step
+      if (ok(n.x + vx, n.y)) n.x += vx
+      else n.tx = n.x
+      if (ok(n.x, n.y + vy)) n.y += vy
+      else n.ty = n.y
+      n.moving = true
+      n.phase += dt * 16
+      n.dir = Math.abs(dx) > Math.abs(dy) ? Math.sign(dx) : dy < 0 ? 2 : 0
     }
   }
 
-  const clouds = [
-    { x: 40, y: 60, s: 0.3 },
-    { x: 420, y: 180, s: 0.22 },
-    { x: 220, y: 420, s: 0.26 },
-    { x: 560, y: 480, s: 0.2 },
-  ]
+  /* ---------------- 이동 ---------------- */
 
-  /* ----- 루프 ----- */
+  const move = (dt: number) => {
+    let u = (keys.d || keys.arrowright || 0) - (keys.a || keys.arrowleft || 0)
+    let w = (keys.s || keys.arrowdown || 0) - (keys.w || keys.arrowup || 0)
+    if (drag?.active) {
+      u = drag.u
+      w = drag.w
+      if (Math.hypot(u, w) < 7) u = w = 0
+    }
+
+    const step = dt * 62
+    moving = false
+
+    if (path.length) {
+      const [a, b] = path[path.length - 1]
+      u = a - x
+      w = b - y
+      const n = Math.hypot(u, w)
+      if (n <= step) {
+        x = a
+        y = b
+        path.pop()
+      } else {
+        x += (u / n) * step
+        y += (w / n) * step
+      }
+      moving = true
+    } else if (u || w) {
+      const n = Math.hypot(u, w)
+      const dx = (u / n) * step
+      const dy = (w / n) * step
+      if (ok(x + dx, y)) {
+        x += dx
+        moving = true
+      }
+      if (ok(x, y + dy)) {
+        y += dy
+        moving = true
+      }
+    }
+
+    if (moving) dir = Math.abs(u) > Math.abs(w) ? Math.sign(u) : w < 0 ? 2 : 0
+
+    const hit = places.find((p) => Math.abs(p.x - x) < 25 && y >= p.y && y - p.y < 29) ?? null
+    if (hit !== near) {
+      near = hit
+      for (const fn of nearListeners) fn(near)
+    }
+  }
+
+  /* ---------------- 이름표 ---------------- */
+
+  const tag = (c: Ctx, a: number, b: number, text: string, color?: string) => {
+    c.font = 'bold 8px sans-serif'
+    c.textAlign = 'center'
+    const w = Math.ceil(c.measureText(text).width / 2) + 5
+    R(c, a - w, b - 9, 2 * w, 13, INK)
+    R(c, a - 1, b + 4, 3, 2, INK)
+    c.fillStyle = color ?? '#fff7d8'
+    c.fillText(text, a, b + 1)
+    c.textAlign = 'left'
+  }
+
+  /** 건물 이름표 아래 진척도 바 */
+  const placeBar = (c: Ctx, p: Place) => {
+    const roles = PLACE_ROLES[p.id]
+    if (!roles) return
+    const subs = state.project.topics.flatMap((tp) => tp.subs).filter((s) => roles.includes(s.role))
+    if (!subs.length) return
+    const v = subs.reduce((a, s) => a + subProgress(s.id), 0) / subs.length
+    const a = p.x
+    const b = p.y - 62
+    R(c, a - 20, b, 40, 5, INK)
+    R(c, a - 18, b + 1, 36, 3, '#5c4a63')
+    R(c, a - 18, b + 1, Math.round(36 * v), 3, p.roof)
+    c.font = 'bold 7px sans-serif'
+    c.textAlign = 'center'
+    c.fillStyle = '#fff7d8'
+    c.fillText(`${Math.round(v * 100)}%`, a, b + 13)
+    c.textAlign = 'left'
+  }
+
+  /* ---------------- 꽃잎 ---------------- */
+
+  const petals = Array.from({ length: 100 }, () => [
+    Math.random() * W,
+    Math.random() * H,
+    Math.random() * 10,
+  ]) as [number, number, number][]
+
+  /* ---------------- 루프 ---------------- */
 
   let raf = 0
-  let last = performance.now()
 
-  const frame = (now: number) => {
-    const dt = Math.min((now - last) / 1000, 0.05)
-    last = now
-    const t = now / 1000
-
-    /* 전환 중이면 입력을 막는다 */
-    if (pending) {
-      fade = Math.min(1, fade + dt * 4)
-      if (fade >= 1) {
-        const next = maps.get(pending.to)!
-        map = next
-        player.x = pending.x
-        player.y = pending.y
-        player.dir = next.indoor ? 'up' : 'down'
-        portalLock = 0.6
-        pending = null
-        for (const fn of enterListeners) fn(map.id, map.name)
-      }
-    } else if (fade > 0) {
-      fade = Math.max(0, fade - dt * 3)
+  const draw = (ms: number) => {
+    const dt = Math.min(0.033, (ms - last) / 1000)
+    last = ms
+    t += dt
+    if (!paused) {
+      move(dt)
+      stepNpcs(dt)
     }
 
-    if (!pending) {
-      const a = axis()
-      player.moving = a.x !== 0 || a.y !== 0
-      if (player.moving) {
-        if (Math.abs(a.x) > Math.abs(a.y)) player.dir = a.x < 0 ? 'left' : 'right'
-        else player.dir = a.y < 0 ? 'up' : 'down'
-        player.anim += dt * 7
+    camX = Math.round(x - canvas.width / 2)
+    camY = Math.round(y - canvas.height * 0.56)
 
-        const nx = player.x + a.x * SPEED * dt
-        const ny = player.y + a.y * SPEED * dt
-        if (canWalk(map, nx, player.y)) player.x = nx
-        if (canWalk(map, player.x, ny)) player.y = ny
-      }
+    const c = ctx
+    c.save()
+    c.translate(-camX, -camY)
+    R(c, camX, camY, canvas.width, canvas.height, WATER)
+    c.drawImage(map, 0, 0)
 
-      portalLock = Math.max(0, portalLock - dt)
-      if (portalLock === 0) {
-        const p = portalAt(map, player.x, player.y)
-        if (p) go(p.to, p.spawn.x, p.spawn.y)
-      }
+    // 물 반짝임
+    for (let i = 0; i < 260; i++) {
+      const a = (i * 183) % W
+      const b = (i * 71) % H
+      if (!land(a, b) && !bridge(a, b) && !land(a, b - 21))
+        R(c, a + Math.sin(i + t) * 4, b, 2 + Math.round(2 * Math.sin(t * 2 + i)), 1, '#9ef5df')
     }
 
-    // NPC — 가끔 다음 목적지를 잡고 걸어간다
-    if (map.id === OVERWORLD)
-      for (const n of npcs) {
-        if (n.tx === undefined || Math.hypot(n.tx - n.x, n.ty! - n.y) < 3) {
-          if (Math.random() < 0.012) {
-            n.tx = n.x + (Math.random() - 0.5) * 90
-            n.ty = n.y + (Math.random() - 0.5) * 70
-          } else {
-            n.moving = false
-            continue
-          }
-        }
-        const dx = n.tx! - n.x
-        const dy = n.ty! - n.y
-        const len = Math.hypot(dx, dy) || 1
-        const vx = (dx / len) * SPEED * 0.55 * dt
-        const vy = (dy / len) * SPEED * 0.55 * dt
-        if (canWalk(map, n.x + vx, n.y)) n.x += vx
-        else n.tx = undefined
-        if (canWalk(map, n.x, n.y + vy)) n.y += vy
-        else n.ty = undefined
-        n.moving = true
-        n.anim += dt * 6
-        if (Math.abs(dx) > Math.abs(dy)) n.dir = dx < 0 ? 'left' : 'right'
-        else n.dir = dy < 0 ? 'up' : 'down'
-        const mem = memberById(n.id)
-        n.say = mem?.status
-      }
-
-    /* 카메라 */
-    const camW = canvas.width
-    const camH = canvas.height
-    const worldW = map.w * TILE
-    const worldH = map.h * TILE
-    cam.x = worldW <= camW ? (worldW - camW) / 2 : clamp(player.x - camW / 2, 0, worldW - camW)
-    cam.y = worldH <= camH ? (worldH - camH) / 2 : clamp(player.y - camH / 2, 0, worldH - camH)
-    cam.x = Math.round(cam.x)
-    cam.y = Math.round(cam.y)
-
-    /* 그리기 */
-    ctx.fillStyle = map.indoor ? '#2a2033' : '#59c6e0'
-    ctx.fillRect(0, 0, camW, camH)
-    drawGround(t)
-
-    const drawables: { y: number; fn: () => void }[] = []
-    for (const o of map.objects as MapObject[])
-      drawables.push({
-        y: o.y,
-        fn: () =>
-          ctx.drawImage(o.sprite, Math.round(o.x - o.sprite.width / 2 - cam.x), Math.round(o.y - o.sprite.height - cam.y)),
-      })
-    for (const a of actorsOn(map.id)) drawables.push({ y: a.y, fn: () => drawActor(a) })
-    drawables.sort((p, q) => p.y - q.y)
-    for (const d of drawables) d.fn()
-
-    drawDeskProgress()
-    for (const a of actorsOn(map.id)) drawTag(a)
-
-    // 구름 — 바깥에서만, 느리게 흘러간다
-    if (!map.indoor)
-      for (const c of clouds) {
-        const x = ((c.x + t * 6) % (worldW + 120)) - 60
-        ctx.globalAlpha = 0.75
-        ctx.drawImage(cloud, Math.round(x - cam.x * c.s), Math.round(c.y - cam.y * c.s))
-        ctx.globalAlpha = 1
-      }
-
-    /* 가까운 대상 안내 */
-    let hint: string | null = null
-    const near = portalAt(map, player.x, player.y - 2)
-    if (near && !map.indoor) hint = `${near.label} — 들어가는 중…`
-    else
-      for (const o of map.objects)
-        if (o.hint && Math.abs(o.x - player.x) < 36 && Math.abs(o.y - player.y) < 40) {
-          hint = o.hint
-          break
-        }
-    if (hint !== lastHint) {
-      lastHint = hint
-      for (const fn of hintListeners) fn(hint)
+    // 목적지 표시
+    if (path.length) {
+      const [a, b] = path[0]
+      D(c, a, b, 6, 3, '#db735b')
+      D(c, a, b, 4, 2, '#fffad6')
     }
 
-    /* 전환 페이드 */
-    if (fade > 0) {
-      ctx.fillStyle = `rgba(8,10,16,${fade})`
-      ctx.fillRect(0, 0, camW, camH)
+    // 깊이 정렬 — 플레이어와 팀원도 같은 목록에 넣는다
+    const step = moving ? Math.sin(t * 16) : 0
+    const frame: Sprite[] = [
+      ...sprites,
+      [y, (g: Ctx) => drawCat(g, x, y, dir, step, myCat), x],
+      ...npcs.map(
+        (n) =>
+          [
+            n.y,
+            (g: Ctx) => drawCat(g, n.x, n.y, n.dir, n.moving ? Math.sin(n.phase) : 0, n.look),
+            n.x,
+          ] as Sprite,
+      ),
+    ]
+    frame.sort((a, b) => a[0] - b[0])
+    for (const [depth, render, tx] of frame) {
+      // 캐릭터가 나무·건물 뒤로 들어가면 가려주되 비쳐 보이게
+      c.globalAlpha = tx !== undefined && Math.abs(tx - x) < 31 && depth > y && depth - y < 67 ? 0.45 : 1
+      render(c)
+      c.globalAlpha = 1
     }
 
-    raf = requestAnimationFrame(frame)
+    // 꽃잎
+    for (const [a, b, k] of petals) {
+      const X = (a + t * (4 + k) + Math.sin(t + k) * 6) % W
+      const Y = (b + t * (10 + k)) % H
+      R(c, X, Y, 3, 1, '#ff92a9')
+      R(c, X + 1, Y - 1, 2, 1, '#ffe1cb')
+    }
+
+    // 건물 이름표 + 진척도
+    for (const p of places) {
+      tag(c, p.x, p.y - 72, p.name)
+      placeBar(c, p)
+    }
+
+    // 팀원 이름표 · 현재 작업
+    for (const n of npcs) {
+      const m = memberById(n.id)
+      if (!m) continue
+      tag(c, n.x, n.y - 34, m.name, m.avatarColor)
+      if (m.status) tag(c, n.x, n.y - 48, m.status)
+    }
+
+    // 드래그 조이스틱
+    if (drag?.active) {
+      const a = camX + (drag.a * canvas.width) / innerWidth
+      const b = camY + (drag.b * canvas.height) / innerHeight
+      const n = Math.max(34, Math.hypot(drag.u, drag.w))
+      D(c, a, b, 15, 15, '#2b254d70')
+      D(c, a + (drag.u / n) * 11, b + (drag.w / n) * 11, 6, 6, '#fff8de')
+    }
+
+    c.restore()
+    raf = requestAnimationFrame(draw)
   }
-  raf = requestAnimationFrame(frame)
-
-  /* ----- 모바일 조이스틱 ----- */
-
-  const attachStick = (el: HTMLElement) => {
-    const knob = el.querySelector<HTMLElement>('.knob')
-    if (!knob) return
-    let id: number | null = null
-    const center = { x: 0, y: 0 }
-    const R = 42
-
-    const set = (cx: number, cy: number) => {
-      let dx = cx - center.x
-      let dy = cy - center.y
-      const len = Math.hypot(dx, dy)
-      if (len > R) {
-        dx = (dx / len) * R
-        dy = (dy / len) * R
-      }
-      knob.style.transform = `translate(${dx}px, ${dy}px)`
-      stick.x = dx / R
-      stick.y = dy / R
-    }
-    el.addEventListener('pointerdown', (e) => {
-      id = e.pointerId
-      el.setPointerCapture(e.pointerId)
-      const r = el.getBoundingClientRect()
-      center.x = r.left + r.width / 2
-      center.y = r.top + r.height / 2
-      set(e.clientX, e.clientY)
-    })
-    el.addEventListener('pointermove', (e) => {
-      if (id === e.pointerId) set(e.clientX, e.clientY)
-    })
-    const end = () => {
-      id = null
-      stick.x = 0
-      stick.y = 0
-      knob.style.transform = 'translate(0,0)'
-    }
-    el.addEventListener('pointerup', end)
-    el.addEventListener('pointercancel', end)
-  }
+  raf = requestAnimationFrame(draw)
 
   return {
     canvas,
-    onEnter: (fn) => enterListeners.push(fn),
-    onHint: (fn) => hintListeners.push(fn),
-    attachStick,
+    onNear: (fn) => nearListeners.push(fn),
+    current: () => near,
+    setPaused: (v) => {
+      paused = v
+      if (v) stop()
+    },
+    recenter: () => {
+      stop()
+      x = 260
+      y = 250
+      dir = 0
+    },
     destroy: () => {
       cancelAnimationFrame(raf)
       removeEventListener('keydown', onKeyDown)
       removeEventListener('keyup', onKeyUp)
-      removeEventListener('blur', onBlur)
+      removeEventListener('blur', stop)
       removeEventListener('resize', resize)
       canvas.remove()
     },
   }
 }
-
-const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v))

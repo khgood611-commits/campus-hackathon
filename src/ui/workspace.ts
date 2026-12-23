@@ -1,15 +1,18 @@
 import { esc, h, initials, pct, timeText } from './dom'
 import { ROLES, roleMeta } from '../state/roles'
 import { suggestRebalance } from '../ai/assign'
+import type { Place } from '../game/world'
 import {
-  HAIR_COLORS,
+  BODY_COLORS,
+  FUR_COLORS,
   HAT_COLORS,
-  SHIRT_COLORS,
+  SCARF_COLORS,
   UNLOCKS,
   claimTrophy,
   levelInfo,
-  myLook,
+  myCat,
   nextUnlock,
+  save,
   trophies,
   trophyEligible,
   unlocked,
@@ -33,151 +36,106 @@ import {
   toggleTask,
 } from '../state/store'
 
-export interface PlaceCtx {
-  mapId: string
-  mapName: string
-  hint: string | null
+export interface HudCtx {
+  near: Place | null
+  onOpen: () => void
+  onRecenter: () => void
 }
 
-/**
- * 장소에 따라 다른 UI를 띄운다.
- *
- *   마을    최소 HUD + 안내 문구만 (돌아다니며 노는 공간)
- *   회의소  토론
- *   작업실  작업 트리 · 팀 현황
- *   기록관  트로피
- *   내 방   캐릭터 꾸미기 · 해금 목록
- */
-export const renderWorkspace = (place: PlaceCtx): HTMLElement => {
+/** 섬 위에 떠 있는 HUD. 건물에 들어가면 별도 패널(모달)이 열린다. */
+export const renderWorkspace = (ctx: HudCtx): HTMLElement => {
   const root = h('div')
+  const lv = levelInfo(me().id)
   const d = daysLeft()
   const prog = overallProgress()
-  const lv = levelInfo(me().id)
-  const p = state.project
 
-  /* ----- 상단 HUD ----- */
-  const top = h('header', { class: 'card hud-top' })
-  top.innerHTML = `
-    <span class="place">${esc(place.mapName)}</span>
-    <span class="name">${esc(p.name)}</span>
-    <span class="spacer"></span>
-    <span class="pill lvl" title="작업을 완료하면 경험치가 쌓여요">
-      Lv.<b>${lv.level}</b>
-      <span class="bar" style="width:52px"><i style="width:${pct(lv.ratio)}"></i></span>
-      <span class="mono">${lv.into}/${lv.need}</span>
+  const head = h('header', { class: 'hud' })
+  head.innerHTML = `
+    <span class="brand">TeamFit</span>
+    <span class="isle">봄섬</span>
+    <span class="stat" title="전체 진척도">
+      <span class="bar"><i style="width:${pct(prog)}"></i></span><b>${pct(prog)}</b>
     </span>
-    <span class="pill" title="전체 진척도">
-      <span class="bar" style="width:52px"><i style="width:${pct(prog)}"></i></span>
-      <b class="mono">${pct(prog)}</b>
+    <span class="stat lv" title="세부 작업을 완료하면 경험치가 올라요">
+      Lv.<b>${lv.level}</b><span class="bar sm"><i style="width:${pct(lv.ratio)}"></i></span>
     </span>
-    <span class="dday ${d <= 3 ? 'urgent' : ''}">D-${d < 0 ? `+${-d}` : d}</span>
-  `
-  root.appendChild(top)
+    <span class="dday ${d <= 3 ? 'urgent' : ''}">D-${d < 0 ? `+${-d}` : d}</span>`
+  root.appendChild(head)
 
-  /* ----- 장소별 패널 ----- */
-  const panel = panelFor(place.mapId)
-  if (panel) root.appendChild(panel)
+  const reset = h('button', { class: 'pin', id: 'recenter' }, '시작점')
+  reset.onclick = ctx.onRecenter
+  root.appendChild(reset)
 
-  /* ----- AI 재분배 제안 (작업실에서만) ----- */
-  if (place.mapId === 'studio') {
-    const remaining = allTasks()
-      .filter((t) => !t.done)
-      .map((t) => ({ taskId: t.id, title: t.title, ownerId: t.ownerId, hours: t.hours }))
-    const nudge = suggestRebalance(state.members, remaining)
-    if (nudge) {
-      const box = h('div', { class: 'card nudge' })
-      box.innerHTML = `
-        <h5>⚖️ AI 재분배 제안</h5>
-        <div>${esc(nudge.reason)}</div>
-        <div style="margin-top:6px">«${esc(nudge.taskTitle)}» → <b>${esc(memberById(nudge.toId)?.name ?? '')}</b></div>
-        <div class="actions">
-          <button class="btn sm primary" id="apply">적용</button>
-          <button class="btn sm ghost" id="skip">나중에</button>
-        </div>`
-      box.querySelector<HTMLButtonElement>('#apply')!.onclick = () => {
-        const t = allTasks().find((x) => x.id === nudge.taskId)
-        if (t) t.ownerId = nudge.toId
-        emit()
-      }
-      box.querySelector<HTMLButtonElement>('#skip')!.onclick = () => box.remove()
-      root.appendChild(box)
-    }
-  }
+  const go = h('button', { class: 'go', id: 'go' })
+  go.hidden = !ctx.near
+  go.textContent = ctx.near ? `${ctx.near.name} 열기 · E` : ''
+  go.onclick = ctx.onOpen
+  root.appendChild(go)
 
-  /* ----- 안내 문구 ----- */
-  const hint = h('div', { class: `hint ${place.hint ? '' : 'off'}` })
-  hint.textContent = place.hint ?? ''
+  const hint = h('aside', { class: 'tip' })
+  hint.textContent = ctx.near
+    ? ctx.near.desc
+    : '길을 탭하거나 드래그 · 방향키 / WASD — 건물 앞에서 E'
   root.appendChild(hint)
-
-  if (place.mapId === 'village' && !place.hint) {
-    const tip = h('div', { class: 'hint tip' }, '방향키 · WASD 로 이동 — 건물 문으로 들어가면 작업이 시작돼요')
-    root.appendChild(tip)
-  }
-
-  /* ----- 모바일 조이스틱 ----- */
-  const stick = h('div', { class: 'joystick' }, '<div class="knob"></div>')
-  stick.id = 'joystick'
-  root.appendChild(stick)
 
   return root
 }
 
-/* ---------------- 장소별 패널 ---------------- */
+/* ---------------- 건물별 패널 ---------------- */
 
-const shell = (title: string, body: HTMLElement, foot?: HTMLElement): HTMLElement => {
-  const side = h('aside', { class: 'card sidebar' })
-  const head = h('div', { class: 'panel-head' })
-  head.innerHTML = `<b>${esc(title)}</b>`
-  side.appendChild(head)
-  const wrap = h('div', { class: 'panel-body' })
-  wrap.appendChild(body)
-  side.appendChild(wrap)
-  if (foot) side.appendChild(foot)
-  return side
+export const placePanel = (id: string): { title: string; body: HTMLElement } => {
+  switch (id) {
+    case 'studio':
+      return { title: '작업실', body: studioPanel() }
+    case 'hall':
+      return { title: '회의실', body: hallPanel() }
+    case 'deck':
+      return { title: '발표관', body: deckPanel() }
+    case 'files':
+      return { title: '자료실', body: filesPanel() }
+    case 'gallery':
+      return { title: '기록관', body: galleryPanel() }
+    default:
+      return { title: '내 방', body: roomPanel() }
+  }
 }
 
-const panelFor = (mapId: string): HTMLElement | null => {
-  if (mapId === 'studio') {
-    const box = h('div')
-    const tabs = h('nav', { class: 'tabs' })
-    const tab = state.panel === 'team' ? 'team' : 'tasks'
-    tabs.innerHTML = `
-      <button data-tab="tasks" aria-selected="${tab === 'tasks'}">작업</button>
-      <button data-tab="team" aria-selected="${tab === 'team'}">팀</button>`
-    tabs.querySelectorAll<HTMLButtonElement>('button').forEach((b) => {
-      b.onclick = () => {
-        state.panel = b.dataset.tab as typeof state.panel
-        emit()
-      }
-    })
-    box.appendChild(tabs)
-    box.appendChild(tab === 'tasks' ? taskPanel() : teamPanel())
-    return shell('작업실', box)
-  }
+/* ----- 작업실: 대주제 > 소주제 > 세부 작업 ----- */
 
-  if (mapId === 'hall') {
-    const foot = h('div', { class: 'chat-input' })
-    foot.innerHTML = `<input id="saybox" placeholder="팀에게 한 마디…" /><button class="btn sm primary">보내기</button>`
-    const input = foot.querySelector<HTMLInputElement>('input')!
-    const send = () => {
-      if (input.value.trim()) say(input.value)
+const studioPanel = (): HTMLElement => {
+  const wrap = h('div')
+
+  const remaining = allTasks()
+    .filter((t) => !t.done)
+    .map((t) => ({ taskId: t.id, title: t.title, ownerId: t.ownerId, hours: t.hours }))
+  const nudge = suggestRebalance(state.members, remaining)
+  if (nudge) {
+    const box = h('div', { class: 'nudge' })
+    box.innerHTML = `
+      <b>⚖️ AI 재분배 제안</b>
+      <div>${esc(nudge.reason)}</div>
+      <div>«${esc(nudge.taskTitle)}» → <b>${esc(memberById(nudge.toId)?.name ?? '')}</b></div>`
+    const apply = h('button', { class: 'mini' }, '적용')
+    apply.onclick = () => {
+      const t = allTasks().find((x) => x.id === nudge.taskId)
+      if (t) t.ownerId = nudge.toId
+      emit()
     }
-    foot.querySelector('button')!.addEventListener('click', send)
-    input.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter') send()
-    })
-    return shell('회의소 · 토론', chatLog(), foot)
+    box.appendChild(apply)
+    wrap.appendChild(box)
   }
 
-  if (mapId === 'gallery') return shell('기록관', galleryPanel())
-  if (mapId === 'room') return shell('내 방', roomPanel())
-  return null // 마을에서는 패널 없음
+  wrap.appendChild(taskTree())
+
+  const team = h('details', { class: 'fold' })
+  team.innerHTML = '<summary>팀 현황</summary>'
+  team.appendChild(teamList())
+  wrap.appendChild(team)
+  return wrap
 }
 
-/* ---------------- 작업 트리 ---------------- */
-
-const taskPanel = (): HTMLElement => {
-  const wrap = h('div', { class: 'panel-body' })
+const taskTree = (): HTMLElement => {
+  const wrap = h('div')
 
   for (const topic of state.project.topics) {
     const box = h('section', { class: 'topic' })
@@ -189,11 +147,10 @@ const taskPanel = (): HTMLElement => {
       const el = h('div', { class: 'sub' })
       el.innerHTML = `
         <div class="sub-head">
-          <span style="color:${meta.color}">${meta.emoji}</span>
-          <b>${esc(sub.title)}</b>
+          <span>${meta.emoji}</span><b>${esc(sub.title)}</b>
           <span class="pct">${pct(sp)}</span>
         </div>
-        <div class="bar" style="margin-bottom:8px"><i style="width:${pct(sp)}"></i></div>`
+        <div class="bar"><i style="width:${pct(sp)};background:${meta.color}"></i></div>`
 
       for (const t of sub.tasks) {
         const owner = t.ownerId ? memberById(t.ownerId) : undefined
@@ -203,7 +160,10 @@ const taskPanel = (): HTMLElement => {
           <span>${esc(t.title)}</span>
           <span class="owner">${owner ? esc(owner.name) : '공동'} · ${t.hours}h</span>
           <button class="x" title="삭제">✕</button>`
-        row.querySelector<HTMLInputElement>('input')!.onchange = () => toggleTask(t.id)
+        row.querySelector<HTMLInputElement>('input')!.onchange = () => {
+          toggleTask(t.id)
+          save()
+        }
         row.querySelector<HTMLButtonElement>('.x')!.onclick = (e) => {
           e.preventDefault()
           removeTask(t.id)
@@ -212,7 +172,7 @@ const taskPanel = (): HTMLElement => {
       }
 
       const add = h('div', { class: 'add-row' })
-      add.innerHTML = `<input placeholder="작업 추가…" /><button class="btn sm">+</button>`
+      add.innerHTML = `<input placeholder="세부 작업 추가…" /><button class="mini">+</button>`
       const input = add.querySelector<HTMLInputElement>('input')!
       const commit = () => {
         addTask(sub.id, input.value)
@@ -230,19 +190,19 @@ const taskPanel = (): HTMLElement => {
     addSub.innerHTML = `
       <input placeholder="소주제 추가…" />
       <select>${ROLES.map((r) => `<option value="${r.key}">${r.label}</option>`).join('')}</select>
-      <button class="btn sm">+</button>`
-    const subInput = addSub.querySelector<HTMLInputElement>('input')!
-    const subRole = addSub.querySelector<HTMLSelectElement>('select')!
+      <button class="mini">+</button>`
+    const si = addSub.querySelector<HTMLInputElement>('input')!
+    const sr = addSub.querySelector<HTMLSelectElement>('select')!
     addSub.querySelector('button')!.onclick = () => {
-      addSubTopic(topic.id, subInput.value, subRole.value as never)
-      subInput.value = ''
+      addSubTopic(topic.id, si.value, sr.value as never)
+      si.value = ''
     }
     box.appendChild(addSub)
     wrap.appendChild(box)
   }
 
   const addTop = h('div', { class: 'add-row' })
-  addTop.innerHTML = `<input placeholder="대주제 추가…" /><button class="btn sm">+</button>`
+  addTop.innerHTML = `<input placeholder="대주제 추가…" /><button class="mini">+</button>`
   const ti = addTop.querySelector<HTMLInputElement>('input')!
   addTop.querySelector('button')!.onclick = () => {
     addTopic(ti.value)
@@ -252,11 +212,8 @@ const taskPanel = (): HTMLElement => {
   return wrap
 }
 
-/* ---------------- 팀 ---------------- */
-
-const teamPanel = (): HTMLElement => {
-  const wrap = h('div', { class: 'panel-body' })
-
+const teamList = (): HTMLElement => {
+  const wrap = h('div')
   for (const m of state.members) {
     const meta = m.role ? roleMeta(m.role) : undefined
     const mp = memberProgress(m.id)
@@ -268,33 +225,120 @@ const teamPanel = (): HTMLElement => {
       <div>
         <div class="top">
           <b>${esc(m.name)}${m.isMe ? ' (나)' : ''}</b>
-          <span class="pill mono" style="font-size:11px">Lv.${info.level}</span>
-          ${meta ? `<span class="pill" style="border-color:${meta.color};color:${meta.color}">${meta.emoji} ${meta.label}</span>` : ''}
+          <span class="chip">Lv.${info.level}</span>
+          ${meta ? `<span class="chip" style="background:${meta.color}">${meta.emoji} ${meta.label}</span>` : ''}
         </div>
-        <div class="muted" style="font-size:12px;margin:4px 0">${esc(m.status)}</div>
         <div class="bar"><i style="width:${pct(ratio)}"></i></div>
-        <div class="muted mono" style="font-size:11px;margin-top:4px">
-          작업 ${mp.done}/${mp.total} · 기여도 ${contribution(m.id)}pt${m.bonus > 0 ? ` (가산 +${Math.round(m.bonus * 100)}%)` : ''}
-        </div>
+        <small>작업 ${mp.done}/${mp.total} · 기여도 ${contribution(m.id)}pt${
+          m.bonus > 0 ? ` (가산 +${Math.round(m.bonus * 100)}%)` : ''
+        }</small>
       </div>`
     wrap.appendChild(el)
   }
+  return wrap
+}
 
-  const files = h('div', { style: 'margin-top:16px' })
-  files.innerHTML = `
-    <h4 class="sec">자료실</h4>
-    <ul class="files">
-      ${state.files
-        .map(
-          (f) =>
-            `<li>📎 <span style="flex:1">${esc(f.name)}</span><span class="muted mono" style="font-size:11px">${esc(
-              memberById(f.byId)?.name ?? '',
-            )} · ${f.size}</span></li>`,
-        )
-        .join('')}
-    </ul>
-    <button class="btn sm" style="margin-top:8px;width:100%">＋ 결과물 올리기</button>`
-  files.querySelector('button')!.onclick = () => {
+/* ----- 회의실: 토론 ----- */
+
+const hallPanel = (): HTMLElement => {
+  const wrap = h('div')
+  const log = h('div', { class: 'chat-log' })
+  for (const msg of state.chat) {
+    const who = memberById(msg.authorId)
+    const el = h('div', { class: 'msg' })
+    el.innerHTML = `
+      <b style="color:${who?.avatarColor ?? '#333'}">${esc(who?.name ?? '?')}</b>
+      <span>${esc(msg.text)}</span>
+      <small>${timeText(msg.at)}</small>`
+    log.appendChild(el)
+  }
+  wrap.appendChild(log)
+
+  const row = h('div', { class: 'add-row' })
+  row.innerHTML = `<input placeholder="팀에게 한 마디…" /><button class="mini">보내기</button>`
+  const input = row.querySelector<HTMLInputElement>('input')!
+  const send = () => {
+    if (input.value.trim()) say(input.value)
+  }
+  row.querySelector('button')!.onclick = send
+  input.onkeydown = (e) => {
+    if (e.key === 'Enter') send()
+  }
+  wrap.appendChild(row)
+
+  const team = h('details', { class: 'fold' })
+  team.innerHTML = '<summary>역할 배정 현황</summary>'
+  team.appendChild(teamList())
+  wrap.appendChild(team)
+  return wrap
+}
+
+/* ----- 발표관: 기피 업무 ----- */
+
+const deckPanel = (): HTMLElement => {
+  const wrap = h('div')
+  const dreaded = ROLES.filter((r) => r.dreaded)
+  const subs = state.project.topics.flatMap((t) => t.subs).filter((s) => dreaded.some((r) => r.key === s.role))
+
+  wrap.innerHTML = `<p class="lede">
+    PPT 제작과 발표는 모두가 기피하는 업무라 잘게 쪼개 나눠 맡습니다.
+    맡은 사람은 기여도와 경험치에 가산점을 받아요.</p>`
+
+  for (const sub of subs) {
+    const meta = roleMeta(sub.role)
+    const sp = subProgress(sub.id)
+    const el = h('div', { class: 'sub' })
+    el.innerHTML = `
+      <div class="sub-head"><span>${meta.emoji}</span><b>${esc(sub.title)}</b>
+        <span class="pct">${pct(sp)}</span></div>
+      <div class="bar"><i style="width:${pct(sp)};background:${meta.color}"></i></div>`
+    for (const t of sub.tasks) {
+      const owner = t.ownerId ? memberById(t.ownerId) : undefined
+      const row = h('label', { class: `task ${t.done ? 'done' : ''}` })
+      row.innerHTML = `
+        <input type="checkbox" ${t.done ? 'checked' : ''} />
+        <span>${esc(t.title)}</span>
+        <span class="owner">${owner ? esc(owner.name) : '공동'} · ${t.hours}h</span>`
+      row.querySelector<HTMLInputElement>('input')!.onchange = () => {
+        toggleTask(t.id)
+        save()
+      }
+      el.appendChild(row)
+    }
+    wrap.appendChild(el)
+  }
+
+  const bonusList = h('div', { class: 'fold-body' })
+  bonusList.innerHTML = `<h4 class="sec">가산점 현황</h4>${state.members
+    .map(
+      (m) =>
+        `<div class="row-line"><b>${esc(m.name)}</b><span>${
+          m.bonus > 0 ? `+${Math.round(m.bonus * 100)}%` : '—'
+        }</span></div>`,
+    )
+    .join('')}`
+  wrap.appendChild(bonusList)
+  return wrap
+}
+
+/* ----- 자료실 ----- */
+
+const filesPanel = (): HTMLElement => {
+  const wrap = h('div')
+  wrap.innerHTML = `<p class="lede">결과물을 한곳에 올려두면 각자 필요한 걸 받아갑니다.
+    한 명씩 따로 보내줄 필요가 없어요.</p>`
+
+  const list = h('ul', { class: 'files' })
+  for (const f of state.files) {
+    const li = h('li')
+    li.innerHTML = `📎 <span>${esc(f.name)}</span>
+      <small>${esc(memberById(f.byId)?.name ?? '')} · ${f.size}</small>`
+    list.appendChild(li)
+  }
+  wrap.appendChild(list)
+
+  const btn = h('button', { class: 'wide' }, '＋ 결과물 올리기')
+  btn.onclick = () => {
     state.files.push({
       id: `f${Date.now()}`,
       name: `산출물_${state.files.length + 1}.zip`,
@@ -304,57 +348,31 @@ const teamPanel = (): HTMLElement => {
     })
     emit()
   }
-  wrap.appendChild(files)
+  wrap.appendChild(btn)
   return wrap
 }
 
-/* ---------------- 토론 ---------------- */
-
-const chatLog = (): HTMLElement => {
-  const wrap = h('div', { class: 'chat-log' })
-  for (const msg of state.chat) {
-    const who = memberById(msg.authorId)
-    const el = h('div', { class: 'msg' })
-    el.innerHTML = `
-      <span class="who" style="color:${who?.avatarColor ?? '#fff'}">${esc(who?.name ?? '?')}</span>
-      <span>${esc(msg.text)}</span>
-      <span class="time">${timeText(msg.at)}</span>`
-    wrap.appendChild(el)
-  }
-  return wrap
-}
-
-/* ---------------- 기록관 ---------------- */
+/* ----- 기록관 ----- */
 
 const galleryPanel = (): HTMLElement => {
   const wrap = h('div')
   const elig = trophyEligible()
-
   wrap.innerHTML = `
-    <p class="muted" style="font-size:13px;line-height:1.6;margin:0 0 12px">
-      일정 인원 이상이 참여한 프로젝트를 끝내면 트로피가 여기에 남습니다.
-    </p>
+    <p class="lede">일정 인원 이상이 참여한 프로젝트를 끝내면 트로피가 남습니다.</p>
     <div class="trophies">
       ${trophies
         .map(
-          (t) => `
-        <div class="trophy">
-          <div class="cup">🏆</div>
-          <div>
-            <b>${esc(t.title)}</b>
-            <div class="muted mono" style="font-size:11px">${t.members}명 · ${new Date(t.at).toLocaleDateString('ko-KR')}</div>
-          </div>
-        </div>`,
+          (t) => `<div class="trophy"><span class="cup">🏆</span>
+            <div><b>${esc(t.title)}</b><small>${t.members}명 · ${new Date(t.at).toLocaleDateString('ko-KR')}</small></div>
+          </div>`,
         )
         .join('')}
     </div>
-    <div class="card" style="padding:12px;margin-top:14px;font-size:13px;line-height:1.6">
-      <b style="color:${elig.ok ? 'var(--mint)' : 'var(--amber)'}">${elig.ok ? '수여 가능' : '아직'}</b><br />
-      <span class="muted">${esc(elig.reason)}</span>
+    <div class="note ${elig.ok ? 'ok' : ''}">
+      <b>${elig.ok ? '수여 가능' : '아직'}</b> ${esc(elig.reason)}
     </div>`
-
   if (elig.ok) {
-    const btn = h('button', { class: 'btn primary', style: 'width:100%;margin-top:10px' }, '트로피 받기')
+    const btn = h('button', { class: 'wide' }, '트로피 받기')
     btn.onclick = () => {
       if (claimTrophy()) emit()
     }
@@ -363,25 +381,26 @@ const galleryPanel = (): HTMLElement => {
   return wrap
 }
 
-/* ---------------- 내 방 (꾸미기 · 해금) ---------------- */
+/* ----- 내 방: 레벨 · 해금 · 꾸미기 ----- */
 
-const swatches = (
+const swatchRow = (
   label: string,
   colors: string[],
-  current: string,
+  current: string | undefined,
   locked: boolean,
   onPick: (c: string) => void,
 ): HTMLElement => {
-  const row = h('div', { class: `swatch-row ${locked ? 'locked' : ''}` })
-  row.innerHTML = `<span class="sw-label">${esc(label)}${locked ? ' 🔒' : ''}</span>`
-  const bar = h('div', { class: 'chips' })
+  const row = h('div', { class: `swatch ${locked ? 'locked' : ''}` })
+  row.innerHTML = `<span>${esc(label)}${locked ? ' 🔒' : ''}</span>`
+  const bar = h('div', { class: 'sw-bar' })
   for (const c of colors) {
-    const b = h('button', {
-      class: 'sw',
-      style: `background:${c}`,
-      'aria-pressed': String(c === current),
-    })
-    if (!locked) b.onclick = () => onPick(c)
+    const b = h('button', { class: 'sw', style: `background:${c}`, 'aria-pressed': String(c === current) })
+    if (!locked)
+      b.onclick = () => {
+        onPick(c)
+        save()
+        emit()
+      }
     bar.appendChild(b)
   }
   row.appendChild(bar)
@@ -393,46 +412,44 @@ const roomPanel = (): HTMLElement => {
   const lv = levelInfo(me().id)
   const next = nextUnlock()
 
-  const head = h('div')
+  const head = h('div', { class: 'lvbig' })
   head.innerHTML = `
-    <div class="lvbig">
-      <b>Lv.${lv.level}</b>
-      <div class="bar" style="margin:6px 0 4px"><i style="width:${pct(lv.ratio)}"></i></div>
-      <span class="muted mono" style="font-size:11px">${lv.into} / ${lv.need} XP</span>
-    </div>
-    ${next ? `<p class="muted" style="font-size:12px;margin:8px 0 14px">다음 해금 — Lv.${next.level} <b>${esc(next.label)}</b></p>` : ''}`
+    <b>Lv.${lv.level}</b>
+    <div class="bar"><i style="width:${pct(lv.ratio)}"></i></div>
+    <small>${lv.into} / ${lv.need} XP</small>
+    ${next ? `<p class="lede">다음 해금 — Lv.${next.level} <b>${esc(next.label)}</b></p>` : ''}`
   wrap.appendChild(head)
 
   wrap.appendChild(
-    swatches('머리 색', HAIR_COLORS, myLook.hair, !unlocked('hair'), (c) => {
-      myLook.hair = c
-      emit()
+    swatchRow('털 색', FUR_COLORS, myCat.fur, !unlocked('fur'), (c) => {
+      myCat.fur = c
     }),
   )
   wrap.appendChild(
-    swatches('옷 색', SHIRT_COLORS, myLook.shirt, !unlocked('shirt'), (c) => {
-      myLook.shirt = c
-      emit()
+    swatchRow('옷 색', BODY_COLORS, myCat.body, !unlocked('body'), (c) => {
+      myCat.body = c
+      myCat.bodyLight = c
     }),
   )
   wrap.appendChild(
-    swatches('모자', HAT_COLORS, myLook.hat ?? '', !unlocked('hat'), (c) => {
-      myLook.hat = myLook.hat === c ? undefined : c
-      emit()
+    swatchRow('목도리', SCARF_COLORS, myCat.scarf, !unlocked('scarf'), (c) => {
+      myCat.scarf = c
+      myCat.scarfLight = c
+    }),
+  )
+  wrap.appendChild(
+    swatchRow('모자', HAT_COLORS, myCat.hat, !unlocked('hat'), (c) => {
+      myCat.hat = myCat.hat === c ? undefined : c
     }),
   )
 
-  const list = h('div', { style: 'margin-top:16px' })
-  list.innerHTML = `
-    <h4 class="sec">해금 목록</h4>
+  const list = h('div', { class: 'fold-body' })
+  list.innerHTML = `<h4 class="sec">해금 목록</h4>
     <ul class="unlocks">
       ${UNLOCKS.map(
         (u) =>
-          `<li class="${lv.level >= u.level ? 'on' : ''}">
-             <span class="mono">Lv.${u.level}</span>
-             <span>${esc(u.label)}</span>
-             <span class="st">${lv.level >= u.level ? '해금' : '🔒'}</span>
-           </li>`,
+          `<li class="${lv.level >= u.level ? 'on' : ''}"><span>Lv.${u.level}</span>
+             <span>${esc(u.label)}</span><span>${lv.level >= u.level ? '해금' : '🔒'}</span></li>`,
       ).join('')}
     </ul>`
   wrap.appendChild(list)

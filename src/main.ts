@@ -1,61 +1,108 @@
 import './style.css'
 
 import { createGame, type Game } from './game/engine'
+import type { Place } from './game/world'
 import { renderLanding } from './ui/landing'
 import { renderSurvey } from './ui/survey'
 import { renderAssign } from './ui/assignView'
-import { renderWorkspace, type PlaceCtx } from './ui/workspace'
+import { placePanel, renderWorkspace } from './ui/workspace'
 import { state, subscribe } from './state/store'
+import { load } from './state/progress'
 
 const stage = document.getElementById('stage')!
 const app = document.getElementById('app')!
 document.getElementById('tags')?.remove()
 
 let game: Game | null = null
-let hintEl: HTMLElement | null = null
+let near: Place | null = null
+let openId: string | null = null
+let dlg: HTMLDialogElement | null = null
 
-const place: PlaceCtx = { mapId: 'village', mapName: '길드 마을', hint: null }
+/* ---------------- 건물 패널 (모달) ---------------- */
 
-/** 게임은 한 번만 만들고 화면 전환과 무관하게 계속 돈다 */
+const fillDialog = () => {
+  if (!dlg || !openId) return
+  const { title, body } = placePanel(openId)
+  dlg.replaceChildren()
+
+  const head = document.createElement('header')
+  head.innerHTML = `<small>TEAMFIT · 봄섬</small><h2>${title}</h2>`
+  dlg.appendChild(head)
+
+  const scroll = document.createElement('div')
+  scroll.className = 'dlg-body'
+  scroll.appendChild(body)
+  dlg.appendChild(scroll)
+
+  const close = document.createElement('button')
+  close.className = 'wide close'
+  close.textContent = '섬으로 돌아가기'
+  close.onclick = () => dlg?.close()
+  dlg.appendChild(close)
+}
+
+const openPlace = () => {
+  const p = game?.current()
+  if (!p || dlg) return
+  openId = p.id
+  dlg = document.createElement('dialog')
+  dlg.className = 'place-dlg'
+  document.body.appendChild(dlg)
+  fillDialog()
+  dlg.addEventListener('close', () => {
+    dlg?.remove()
+    dlg = null
+    openId = null
+    game?.setPaused(false)
+  })
+  game?.setPaused(true)
+  dlg.showModal()
+}
+
+/* ---------------- 게임 ---------------- */
+
 const ensureGame = () => {
   if (game) return
+  load()
   game = createGame(stage)
-
-  game.onEnter((id, name) => {
-    place.mapId = id
-    place.mapName = name
-    place.hint = null
-    render() // 장소가 바뀌면 패널 구성이 통째로 달라진다
+  game.onNear((p) => {
+    near = p
+    render()
   })
 
-  // 안내 문구는 자주 바뀌므로 전체를 다시 그리지 않고 글자만 갈아끼운다
-  game.onHint((text) => {
-    place.hint = text
-    if (!hintEl) return
-    hintEl.textContent = text ?? ''
-    hintEl.classList.toggle('off', !text)
+  addEventListener('keydown', (e) => {
+    if (state.screen !== 'workspace') return
+    const el = e.target as HTMLElement | null
+    if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA')) return
+    const k = e.key.toLowerCase()
+    if (k === 'e' || k === 'enter') {
+      e.preventDefault()
+      openPlace()
+    }
   })
 }
 
-const render = () => {
-  app.innerHTML = ''
-  hintEl = null
+/* ---------------- 화면 ---------------- */
 
+const render = () => {
   if (state.screen === 'workspace') {
     ensureGame()
     stage.classList.add('on')
-    const ui = renderWorkspace(place)
-    app.appendChild(ui)
-    hintEl = ui.querySelector<HTMLElement>('.hint:not(.tip)')
-    const stick = ui.querySelector<HTMLElement>('#joystick')
-    if (stick && game) game.attachStick(stick)
+    app.replaceChildren(
+      renderWorkspace({
+        near,
+        onOpen: openPlace,
+        onRecenter: () => game?.recenter(),
+      }),
+    )
+    if (dlg?.open) fillDialog()
     return
   }
 
   stage.classList.remove('on')
-  if (state.screen === 'landing') app.appendChild(renderLanding())
-  else if (state.screen === 'survey') app.appendChild(renderSurvey())
-  else app.appendChild(renderAssign())
+  if (state.screen === 'landing') app.replaceChildren(renderLanding())
+  else if (state.screen === 'survey') app.replaceChildren(renderSurvey())
+  else app.replaceChildren(renderAssign())
 }
 
 subscribe(render)

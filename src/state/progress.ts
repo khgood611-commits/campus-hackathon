@@ -1,14 +1,15 @@
+import { BODY_COLORS, DEFAULT_CAT, FUR_COLORS, HAT_COLORS, SCARF_COLORS, type CatLook } from '../game/char'
 import { allTasks, me, state } from './store'
-import type { Look } from '../game/sprites'
+
+export { BODY_COLORS, FUR_COLORS, HAT_COLORS, SCARF_COLORS }
 
 /**
  * 진척도 → 경험치 → 레벨 → 해금.
  *
- * 작업을 완료하면 경험치가 쌓이고, 기피 업무를 맡은 사람은 가산 계수만큼 더 받는다.
- * (역할 배정에서 준 가산점이 여기까지 이어진다)
+ * 세부 작업을 완료하면 경험치가 쌓인다. 기피 업무를 떠안은 사람은
+ * 역할 배정에서 받은 가산 계수만큼 경험치도 더 받는다.
  */
 
-/** 작업 1시간당 경험치 */
 const XP_PER_HOUR = 12
 
 export const xpOf = (memberId: string): number => {
@@ -20,7 +21,6 @@ export const xpOf = (memberId: string): number => {
   return Math.round(hours * XP_PER_HOUR * (1 + m.bonus))
 }
 
-/** 레벨 n → n+1 로 가는 데 필요한 누적 경험치 */
 export const xpForLevel = (level: number): number => 60 * level * level
 
 export const levelOf = (xp: number): number => {
@@ -32,7 +32,6 @@ export const levelOf = (xp: number): number => {
 export interface LevelInfo {
   level: number
   xp: number
-  /** 현재 레벨 구간에서의 진행도 0~1 */
   ratio: number
   into: number
   need: number
@@ -52,22 +51,20 @@ export interface Unlock {
   level: number
   key: string
   label: string
-  kind: 'look' | 'feature' | 'decor'
 }
 
 export const UNLOCKS: Unlock[] = [
-  { level: 2, key: 'hair', label: '머리 색 바꾸기', kind: 'look' },
-  { level: 3, key: 'shirt', label: '옷 색 바꾸기', kind: 'look' },
-  { level: 4, key: 'hat', label: '모자', kind: 'look' },
-  { level: 5, key: 'gallery', label: '기록관 트로피 진열', kind: 'feature' },
-  { level: 6, key: 'decor', label: '내 방 꾸미기', kind: 'decor' },
-  { level: 8, key: 'emote', label: '말풍선 이모트', kind: 'feature' },
+  { level: 2, key: 'fur', label: '털 색 바꾸기' },
+  { level: 3, key: 'body', label: '옷 색 바꾸기' },
+  { level: 4, key: 'scarf', label: '목도리 색' },
+  { level: 5, key: 'hat', label: '모자' },
+  { level: 6, key: 'gallery', label: '기록관 트로피 진열' },
+  { level: 8, key: 'emote', label: '말풍선 이모트' },
 ]
 
 export const unlocked = (key: string): boolean => {
   const u = UNLOCKS.find((x) => x.key === key)
-  if (!u) return false
-  return levelInfo(me().id).level >= u.level
+  return !!u && levelInfo(me().id).level >= u.level
 }
 
 export const nextUnlock = (): Unlock | null => {
@@ -75,54 +72,94 @@ export const nextUnlock = (): Unlock | null => {
   return UNLOCKS.find((u) => u.level > lv) ?? null
 }
 
-/* ---------------- 커스터마이징 ---------------- */
+/* ---------------- 캐릭터 외형 ---------------- */
 
-export const myLook: Look = {
-  skin: '#f2cfa8',
-  hair: '#3b2b22',
-  shirt: '#4e8ef0',
-  pants: '#3a4668',
-}
+export const myCat: CatLook = { ...DEFAULT_CAT }
 
-export const HAIR_COLORS = ['#3b2b22', '#8a4b2a', '#d9a62c', '#c0455f', '#4a5a8a', '#e8e3d8']
-export const SHIRT_COLORS = ['#4e8ef0', '#63b24a', '#e46a9d', '#f6c93e', '#9472c4', '#e8e3d8']
-export const HAT_COLORS = ['#b5503c', '#4e7fb5', '#63b24a', '#f6c93e']
+/** 팀원 고양이 — 역할 색을 옷에 입힌다 */
+export const npcCat = (color: string, i: number): CatLook => ({
+  ...DEFAULT_CAT,
+  fur: FUR_COLORS[(i + 1) % FUR_COLORS.length],
+  body: color,
+  bodyLight: color,
+  scarf: SCARF_COLORS[i % SCARF_COLORS.length],
+})
 
 /* ---------------- 트로피 ---------------- */
 
 export interface Trophy {
   id: string
   title: string
-  /** 프로젝트 인원 */
   members: number
   at: number
 }
 
-/** 트로피를 받으려면 이 인원 이상이 참여한 프로젝트여야 한다 */
 export const TROPHY_MIN_MEMBERS = 3
 
 export const trophies: Trophy[] = [
   { id: 'tr1', title: '첫 팀플 완주', members: 4, at: Date.now() - 1000 * 60 * 60 * 24 * 40 },
 ]
 
-/** 지금 프로젝트가 트로피 조건을 만족하는지 */
 export const trophyEligible = (): { ok: boolean; reason: string } => {
   const tasks = allTasks()
   const done = tasks.filter((t) => t.done).length
   if (state.members.length < TROPHY_MIN_MEMBERS)
     return { ok: false, reason: `${TROPHY_MIN_MEMBERS}명 이상 참여한 프로젝트만 트로피를 받아요` }
-  if (done < tasks.length) return { ok: false, reason: `작업 ${tasks.length - done}건이 남았어요` }
-  return { ok: true, reason: '조건 충족 — 프로젝트를 마치면 트로피가 기록관에 올라갑니다' }
+  if (done < tasks.length) return { ok: false, reason: `세부 작업 ${tasks.length - done}건이 남았어요` }
+  return { ok: true, reason: '조건을 채웠어요 — 트로피를 받아 기록관에 올릴 수 있어요' }
 }
 
-export const claimTrophy = () => {
-  const { ok } = trophyEligible()
-  if (!ok) return false
+export const claimTrophy = (): boolean => {
+  if (!trophyEligible().ok) return false
   trophies.push({
     id: `tr${Date.now()}`,
     title: state.project.name,
     members: state.members.length,
     at: Date.now(),
   })
+  save()
   return true
+}
+
+/* ---------------- 저장 ---------------- */
+
+const KEY = 'teamfit-spring'
+
+/** 체크한 작업 · 외형 · 트로피를 브라우저에 남겨둔다 (서버가 아직 없다) */
+export const save = () => {
+  try {
+    localStorage.setItem(
+      KEY,
+      JSON.stringify({
+        done: allTasks().map((t) => [t.id, t.done]),
+        look: myCat,
+        trophies,
+      }),
+    )
+  } catch {
+    /* 사생활 보호 모드 등에서 실패할 수 있다 — 저장은 부가 기능이라 무시한다 */
+  }
+}
+
+export const load = () => {
+  try {
+    const raw = localStorage.getItem(KEY)
+    if (!raw) return
+    const d = JSON.parse(raw) as {
+      done?: [string, boolean][]
+      look?: CatLook
+      trophies?: Trophy[]
+    }
+    if (d.done) {
+      const byId = new Map(d.done)
+      for (const t of allTasks()) if (byId.has(t.id)) t.done = !!byId.get(t.id)
+    }
+    if (d.look) Object.assign(myCat, d.look)
+    if (d.trophies) {
+      trophies.length = 0
+      trophies.push(...d.trophies)
+    }
+  } catch {
+    /* 저장된 값이 깨졌으면 그냥 기본값으로 시작한다 */
+  }
 }
