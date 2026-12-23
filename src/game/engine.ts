@@ -11,8 +11,8 @@ import {
   type Place,
   type Sprite,
 } from './world'
-import { drawCat, type CatLook } from './char'
-import { myCat, npcCat } from '../state/progress'
+import { drawActor } from './actor'
+import { myLook } from '../state/progress'
 import { memberById, state, subProgress } from '../state/store'
 import type { RoleKey } from '../state/types'
 
@@ -35,6 +35,8 @@ const PLACE_ROLES: Record<string, RoleKey[]> = {
 
 export interface Game {
   canvas: HTMLCanvasElement
+  /** 건물 안으로 들어갔을 때 섬을 멈추고 감춘다 */
+  setHidden: (v: boolean) => void
   /** 건물 앞에 섰을 때 / 벗어났을 때 */
   onNear: (fn: (p: Place | null) => void) => void
   /** 바깥에서 '열기'를 눌렀을 때 쓰라고 현재 대상을 알려준다 */
@@ -49,8 +51,9 @@ interface Npc {
   id: string
   x: number
   y: number
-  dir: number
-  look: CatLook
+  /** 그림이 한 벌뿐이라 팀원은 색조로 구분한다 */
+  tint: string
+  faceLeft: boolean
   moving: boolean
   phase: number
   tx: number
@@ -84,7 +87,8 @@ export const createGame = (mount: HTMLElement): Game => {
   let zoom = 2
   let t = 0
   let last = 0
-  let dir = 0
+  let faceLeft = false
+  let animT = 0
   let moving = false
   let paused = false
 
@@ -223,8 +227,8 @@ export const createGame = (mount: HTMLElement): Game => {
       id: m.id,
       x: 230 + i * 30,
       y: 258 + (i % 2) * 26,
-      dir: 0,
-      look: npcCat(m.avatarColor, i),
+      tint: m.avatarColor,
+      faceLeft: false,
       moving: false,
       phase: Math.random() * 6,
       tx: 230 + i * 30,
@@ -241,6 +245,7 @@ export const createGame = (mount: HTMLElement): Game => {
 
       if (len < 3) {
         n.moving = false
+        n.phase += dt
         if (n.wait <= 0) {
           // 다음 목적지를 근처에서 고른다 (땅 위인지 확인)
           for (let k = 0; k < 8; k++) {
@@ -265,8 +270,8 @@ export const createGame = (mount: HTMLElement): Game => {
       if (ok(n.x, n.y + vy)) n.y += vy
       else n.ty = n.y
       n.moving = true
-      n.phase += dt * 16
-      n.dir = Math.abs(dx) > Math.abs(dy) ? Math.sign(dx) : dy < 0 ? 2 : 0
+      n.phase += dt
+      if (Math.abs(dx) > Math.abs(dy)) n.faceLeft = dx < 0
     }
   }
 
@@ -312,7 +317,8 @@ export const createGame = (mount: HTMLElement): Game => {
       }
     }
 
-    if (moving) dir = Math.abs(u) > Math.abs(w) ? Math.sign(u) : w < 0 ? 2 : 0
+    if (moving && Math.abs(u) > Math.abs(w)) faceLeft = u < 0
+    animT += dt
 
     const hit = places.find((p) => Math.abs(p.x - x) < 25 && y >= p.y && y - p.y < 29) ?? null
     if (hit !== near) {
@@ -427,15 +433,39 @@ export const createGame = (mount: HTMLElement): Game => {
     }
 
     // 깊이 정렬 — 플레이어와 팀원도 같은 목록에 넣는다
-    const step = moving ? Math.sin(t * 16) : 0
+    const CH = 34
     const frame: Sprite[] = [
       ...sprites,
-      [y, (g: Ctx) => drawCat(g, x, y, dir, step, myCat), x],
+      [
+        y,
+        (g: Ctx) =>
+          drawActor(g, {
+            motion: moving ? 'walk' : 'idle',
+            time: animT,
+            x,
+            y,
+            height: CH,
+            faceLeft,
+            pixel: true,
+            tint: myLook.tint ?? undefined,
+          }),
+        x,
+      ],
       ...npcs.map(
         (n) =>
           [
             n.y,
-            (g: Ctx) => drawCat(g, n.x, n.y, n.dir, n.moving ? Math.sin(n.phase) : 0, n.look),
+            (g: Ctx) =>
+              drawActor(g, {
+                motion: n.moving ? 'walk' : 'idle',
+                time: n.phase,
+                x: n.x,
+                y: n.y,
+                height: CH,
+                faceLeft: n.faceLeft,
+                pixel: true,
+                tint: n.tint,
+              }),
             n.x,
           ] as Sprite,
       ),
@@ -492,11 +522,16 @@ export const createGame = (mount: HTMLElement): Game => {
       paused = v
       if (v) stop()
     },
+    setHidden: (v) => {
+      paused = v
+      if (v) stop()
+      canvas.style.display = v ? 'none' : ''
+      tagCanvas.style.display = v ? 'none' : ''
+    },
     recenter: () => {
       stop()
       x = 260
       y = 250
-      dir = 0
     },
     destroy: () => {
       cancelAnimationFrame(raf)

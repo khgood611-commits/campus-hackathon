@@ -1,4 +1,5 @@
 import { esc, h } from './dom'
+import { ROOMS } from '../game/interior'
 import { go, state } from '../state/store'
 
 /**
@@ -11,8 +12,8 @@ export const renderLanding = (): HTMLElement => {
 
   root.innerHTML = `
     <section class="card sheet">
-      <h1>팀퀘스트</h1>
-      <p class="tagline">무임승차 없는 팀플, 역할은 AI가 공정하게</p>
+      <h1>모각팀플</h1>
+      <p class="tagline">모여서 각자, 그런데 역할은 공정하게</p>
       <p class="lede">
         강점·약점만 적으라고 하면 스스로를 객관적으로 보기 어렵죠. 그래서 짧은 역량 테스트로 뽑아냅니다.<br />
         PPT·발표처럼 <b>모두가 기피하는 일</b>은 잘게 쪼개 나눠 맡기고, 떠안은 사람에게는 기여도 가산점을 줍니다.<br />
@@ -37,6 +38,19 @@ export const renderLanding = (): HTMLElement => {
       <label class="field"><span>목표 / 요구사항</span><input id="pgoal" value="${esc(p.goal)}" /></label>
       <label class="field"><span>내 닉네임</span><input id="pnick" value="나" maxlength="8" /></label>
 
+      <div class="field">
+        <span>팀 공간 — 건물에 들어가면 이 공간이 나와요</span>
+        <div class="space-grid" id="spaces">
+          ${ROOMS.map(
+            (name, i) => `
+            <button type="button" class="space" data-room="${i}" aria-pressed="${state.project.room === i}">
+              <img src="/rooms/thumb/${i}.webp" alt="" loading="lazy" />
+              <span>${esc(name)}</span>
+            </button>`,
+          ).join('')}
+        </div>
+      </div>
+
       <div class="row" style="align-items:center">
         <div class="pill" style="flex:0 0 auto">초대 코드 <b class="mono">${p.inviteCode}</b></div>
         <div style="flex:1"></div>
@@ -47,6 +61,14 @@ export const renderLanding = (): HTMLElement => {
       </p>
     </section>
   `
+
+  root.querySelectorAll<HTMLButtonElement>('.space').forEach((btn) => {
+    btn.onclick = () => {
+      root.querySelectorAll('.space').forEach((b) => b.setAttribute('aria-pressed', 'false'))
+      btn.setAttribute('aria-pressed', 'true')
+      state.project.room = Number(btn.dataset.room)
+    }
+  })
 
   root.querySelectorAll<HTMLButtonElement>('.mode').forEach((btn) => {
     btn.onclick = () => {

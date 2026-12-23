@@ -1,9 +1,9 @@
 {
-  "name": "teamquest",
+  "name": "mogak-teamplay",
   "private": true,
   "version": "0.1.0",
   "type": "module",
-  "description": "무임승차 없는 팀플 - AI 역할 분담 + 2D 픽셀 마을",
+  "description": "모각팀플 - AI 역할 분담 + 봄섬 + 팀 공간",
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",

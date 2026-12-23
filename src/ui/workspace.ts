@@ -2,15 +2,13 @@ import { esc, h, initials, pct, timeText } from './dom'
 import { ROLES, roleMeta } from '../state/roles'
 import { suggestRebalance } from '../ai/assign'
 import type { Place } from '../game/world'
+import { ROOMS } from '../game/interior'
 import {
-  BODY_COLORS,
-  FUR_COLORS,
-  HAT_COLORS,
-  SCARF_COLORS,
+  TINTS,
   UNLOCKS,
   claimTrophy,
   levelInfo,
-  myCat,
+  myLook,
   nextUnlock,
   save,
   trophies,
@@ -37,23 +35,32 @@ import {
 } from '../state/store'
 
 export interface HudCtx {
+  /** 섬 밖인지 건물 안인지 */
+  mode: 'island' | 'room'
+  /** 섬에서 지금 문 앞에 서 있는 건물 */
   near: Place | null
-  onOpen: () => void
+  /** 건물 안이라면 어떤 건물인지 */
+  inside: Place | null
+  roomName: string
+  onEnter: () => void
+  onOpenPanel: () => void
   onRecenter: () => void
+  onExit: () => void
 }
 
-/** 섬 위에 떠 있는 HUD. 건물에 들어가면 별도 패널(모달)이 열린다. */
+/** 섬 위 / 건물 안 공통 HUD */
 export const renderWorkspace = (ctx: HudCtx): HTMLElement => {
   const root = h('div')
   const lv = levelInfo(me().id)
   const d = daysLeft()
   const prog = overallProgress()
+  const inRoom = ctx.mode === 'room'
 
   const head = h('header', { class: 'hud' })
   head.innerHTML = `
-    <span class="brand">TeamFit</span>
-    <span class="isle">봄섬</span>
-    <span class="stat" title="전체 진척도">
+    <span class="brand">모각팀플</span>
+    <span class="isle">${esc(inRoom ? ctx.roomName : '봄섬')}</span>
+    <span class="stat" title="전체 진행률">
       <span class="bar"><i style="width:${pct(prog)}"></i></span><b>${pct(prog)}</b>
     </span>
     <span class="stat lv" title="세부 작업을 완료하면 경험치가 올라요">
@@ -62,20 +69,27 @@ export const renderWorkspace = (ctx: HudCtx): HTMLElement => {
     <span class="dday ${d <= 3 ? 'urgent' : ''}">D-${d < 0 ? `+${-d}` : d}</span>`
   root.appendChild(head)
 
-  const reset = h('button', { class: 'pin', id: 'recenter' }, '시작점')
-  reset.onclick = ctx.onRecenter
-  root.appendChild(reset)
+  const corner = h('button', { class: 'pin' }, inRoom ? '밖으로 나가기' : '시작점')
+  corner.onclick = inRoom ? ctx.onExit : ctx.onRecenter
+  root.appendChild(corner)
 
-  const go = h('button', { class: 'go', id: 'go' })
-  go.hidden = !ctx.near
-  go.textContent = ctx.near ? `${ctx.near.name} 열기 · E` : ''
-  go.onclick = ctx.onOpen
+  const go = h('button', { class: 'go' })
+  if (inRoom && ctx.inside) {
+    go.textContent = `${ctx.inside.name} 열기 · E`
+    go.onclick = ctx.onOpenPanel
+  } else {
+    go.hidden = !ctx.near
+    go.textContent = ctx.near ? `${ctx.near.name} 들어가기 · E` : ''
+    go.onclick = ctx.onEnter
+  }
   root.appendChild(go)
 
   const hint = h('aside', { class: 'tip' })
-  hint.textContent = ctx.near
-    ? ctx.near.desc
-    : '길을 탭하거나 드래그 · 방향키 / WASD — 건물 앞에서 E'
+  hint.textContent = inRoom
+    ? '방향키 / WASD 로 이동 · 바닥을 탭하면 그쪽으로 걸어가요'
+    : ctx.near
+      ? ctx.near.desc
+      : '길을 탭하거나 드래그 · 방향키 / WASD — 건물 앞에서 E'
   root.appendChild(hint)
 
   return root
@@ -386,13 +400,23 @@ const galleryPanel = (): HTMLElement => {
 const swatchRow = (
   label: string,
   colors: string[],
-  current: string | undefined,
+  current: string | null,
   locked: boolean,
-  onPick: (c: string) => void,
+  onPick: (c: string | null) => void,
 ): HTMLElement => {
   const row = h('div', { class: `swatch ${locked ? 'locked' : ''}` })
   row.innerHTML = `<span>${esc(label)}${locked ? ' 🔒' : ''}</span>`
   const bar = h('div', { class: 'sw-bar' })
+
+  const none = h('button', { class: 'sw none', 'aria-pressed': String(current === null) }, '×')
+  if (!locked)
+    none.onclick = () => {
+      onPick(null)
+      save()
+      emit()
+    }
+  bar.appendChild(none)
+
   for (const c of colors) {
     const b = h('button', { class: 'sw', style: `background:${c}`, 'aria-pressed': String(c === current) })
     if (!locked)
@@ -420,28 +444,35 @@ const roomPanel = (): HTMLElement => {
     ${next ? `<p class="lede">다음 해금 — Lv.${next.level} <b>${esc(next.label)}</b></p>` : ''}`
   wrap.appendChild(head)
 
+  // 동작 그림이 한 벌이라 옷을 갈아입히는 대신 색조로 구분한다
   wrap.appendChild(
-    swatchRow('털 색', FUR_COLORS, myCat.fur, !unlocked('fur'), (c) => {
-      myCat.fur = c
+    swatchRow('캐릭터 색조', TINTS, myLook.tint, !unlocked('tint'), (c) => {
+      myLook.tint = c
     }),
   )
-  wrap.appendChild(
-    swatchRow('옷 색', BODY_COLORS, myCat.body, !unlocked('body'), (c) => {
-      myCat.body = c
-      myCat.bodyLight = c
-    }),
-  )
-  wrap.appendChild(
-    swatchRow('목도리', SCARF_COLORS, myCat.scarf, !unlocked('scarf'), (c) => {
-      myCat.scarf = c
-      myCat.scarfLight = c
-    }),
-  )
-  wrap.appendChild(
-    swatchRow('모자', HAT_COLORS, myCat.hat, !unlocked('hat'), (c) => {
-      myCat.hat = myCat.hat === c ? undefined : c
-    }),
-  )
+
+  // 팀 공간 바꾸기 — 처음에는 프로젝트를 만들 때 고르고, 레벨이 오르면 바꿀 수 있다
+  const canSwap = unlocked('rooms')
+  const spaces = h('div', { class: `swatch ${canSwap ? '' : 'locked'}` })
+  spaces.innerHTML = `<span>팀 공간${canSwap ? '' : ' 🔒 (Lv.6)'}</span>`
+  const grid = h('div', { class: 'space-grid sm' })
+  ROOMS.forEach((name, i) => {
+    const b = h('button', {
+      class: 'space',
+      'aria-pressed': String(state.project.room === i),
+      title: name,
+    })
+    b.innerHTML = `<img src="/rooms/thumb/${i}.webp" alt="" loading="lazy" /><span>${esc(name)}</span>`
+    if (canSwap)
+      b.onclick = () => {
+        state.project.room = i
+        save()
+        emit()
+      }
+    grid.appendChild(b)
+  })
+  spaces.appendChild(grid)
+  wrap.appendChild(spaces)
 
   const list = h('div', { class: 'fold-body' })
   list.innerHTML = `<h4 class="sec">해금 목록</h4>

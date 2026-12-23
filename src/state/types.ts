@@ -82,6 +82,8 @@ export interface Project {
   name: string
   goal: string
   inviteCode: string
+  /** 프로젝트를 만들 때 고른 공간 (건물 안에서 보인다). ROOMS 의 인덱스 */
+  room: number
   /** 마감일 (ISO) */
   dueAt: string
   topics: Topic[]

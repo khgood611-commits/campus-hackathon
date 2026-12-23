@@ -1,12 +1,14 @@
 import './style.css'
 
+import { loadActor } from './game/actor'
 import { createGame, type Game } from './game/engine'
+import { ROOMS, createRoom, type Room } from './game/interior'
 import type { Place } from './game/world'
 import { renderLanding } from './ui/landing'
 import { renderSurvey } from './ui/survey'
 import { renderAssign } from './ui/assignView'
 import { placePanel, renderWorkspace } from './ui/workspace'
-import { state, subscribe } from './state/store'
+import { allTasks, state, subscribe } from './state/store'
 import { load } from './state/progress'
 
 const stage = document.getElementById('stage')!
@@ -14,11 +16,14 @@ const app = document.getElementById('app')!
 document.getElementById('tags')?.remove()
 
 let game: Game | null = null
+let room: Room | null = null
 let near: Place | null = null
+let inside: Place | null = null
 let openId: string | null = null
 let dlg: HTMLDialogElement | null = null
+let doneCount = 0
 
-/* ---------------- 건물 패널 (모달) ---------------- */
+/* ---------------- 건물 기능 패널 (모달) ---------------- */
 
 const fillDialog = () => {
   if (!dlg || !openId) return
@@ -26,7 +31,7 @@ const fillDialog = () => {
   dlg.replaceChildren()
 
   const head = document.createElement('header')
-  head.innerHTML = `<small>TEAMFIT · 봄섬</small><h2>${title}</h2>`
+  head.innerHTML = `<small>모각팀플 · ${ROOMS[state.project.room]}</small><h2>${title}</h2>`
   dlg.appendChild(head)
 
   const scroll = document.createElement('div')
@@ -36,15 +41,14 @@ const fillDialog = () => {
 
   const close = document.createElement('button')
   close.className = 'wide close'
-  close.textContent = '섬으로 돌아가기'
+  close.textContent = '닫기'
   close.onclick = () => dlg?.close()
   dlg.appendChild(close)
 }
 
-const openPlace = () => {
-  const p = game?.current()
-  if (!p || dlg) return
-  openId = p.id
+const openPanel = () => {
+  if (!inside || dlg) return
+  openId = inside.id
   dlg = document.createElement('dialog')
   dlg.className = 'place-dlg'
   document.body.appendChild(dlg)
@@ -53,17 +57,40 @@ const openPlace = () => {
     dlg?.remove()
     dlg = null
     openId = null
-    game?.setPaused(false)
+    room?.setPaused(false)
   })
-  game?.setPaused(true)
+  room?.setPaused(true)
   dlg.showModal()
+}
+
+/* ---------------- 섬 <-> 건물 안 ---------------- */
+
+const enterBuilding = () => {
+  const p = game?.current()
+  if (!p || room) return
+  inside = p
+  game?.setHidden(true)
+  room = createRoom(stage, state.project.room)
+  render()
+}
+
+const leaveBuilding = () => {
+  if (!room) return
+  dlg?.close()
+  room.destroy()
+  room = null
+  inside = null
+  game?.setHidden(false)
+  render()
 }
 
 /* ---------------- 게임 ---------------- */
 
-const ensureGame = () => {
+const ensureGame = async () => {
   if (game) return
   load()
+  doneCount = allTasks().filter((t) => t.done).length
+  await loadActor()
   game = createGame(stage)
   game.onNear((p) => {
     near = p
@@ -77,22 +104,37 @@ const ensureGame = () => {
     const k = e.key.toLowerCase()
     if (k === 'e' || k === 'enter') {
       e.preventDefault()
-      openPlace()
+      if (room) openPanel()
+      else enterBuilding()
+    } else if (k === 'escape' && room && !dlg) {
+      leaveBuilding()
     }
   })
+  render()
 }
 
 /* ---------------- 화면 ---------------- */
 
 const render = () => {
   if (state.screen === 'workspace') {
-    ensureGame()
+    void ensureGame()
     stage.classList.add('on')
+
+    // 작업을 새로 완료했으면 건물 안에서 완료 동작을 한 번 재생한다
+    const done = allTasks().filter((t) => t.done).length
+    if (done > doneCount) room?.celebrate()
+    doneCount = done
+
     app.replaceChildren(
       renderWorkspace({
+        mode: room ? 'room' : 'island',
         near,
-        onOpen: openPlace,
+        inside,
+        roomName: ROOMS[state.project.room],
+        onEnter: enterBuilding,
+        onOpenPanel: openPanel,
         onRecenter: () => game?.recenter(),
+        onExit: leaveBuilding,
       }),
     )
     if (dlg?.open) fillDialog()

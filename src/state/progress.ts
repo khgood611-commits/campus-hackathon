@@ -1,7 +1,4 @@
-import { BODY_COLORS, DEFAULT_CAT, FUR_COLORS, HAT_COLORS, SCARF_COLORS, type CatLook } from '../game/char'
 import { allTasks, me, state } from './store'
-
-export { BODY_COLORS, FUR_COLORS, HAT_COLORS, SCARF_COLORS }
 
 /**
  * 진척도 → 경험치 → 레벨 → 해금.
@@ -54,11 +51,11 @@ export interface Unlock {
 }
 
 export const UNLOCKS: Unlock[] = [
-  { level: 2, key: 'fur', label: '털 색 바꾸기' },
-  { level: 3, key: 'body', label: '옷 색 바꾸기' },
-  { level: 4, key: 'scarf', label: '목도리 색' },
-  { level: 5, key: 'hat', label: '모자' },
-  { level: 6, key: 'gallery', label: '기록관 트로피 진열' },
+  { level: 2, key: 'tint', label: '캐릭터 색조 바꾸기' },
+  { level: 3, key: 'run', label: '달리기 (Shift)' },
+  { level: 4, key: 'wave', label: '손 흔들기 (F)' },
+  { level: 5, key: 'gallery', label: '기록관 트로피 진열' },
+  { level: 6, key: 'rooms', label: '공간 자유 변경' },
   { level: 8, key: 'emote', label: '말풍선 이모트' },
 ]
 
@@ -74,16 +71,24 @@ export const nextUnlock = (): Unlock | null => {
 
 /* ---------------- 캐릭터 외형 ---------------- */
 
-export const myCat: CatLook = { ...DEFAULT_CAT }
+/**
+ * 동작 그림이 한 벌뿐이라 옷·머리를 따로 갈아입힐 수는 없다.
+ * 대신 캐릭터 픽셀 위에 옅은 색을 덧입혀 구분한다.
+ */
+export interface Look {
+  tint: string | null
+}
 
-/** 팀원 고양이 — 역할 색을 옷에 입힌다 */
-export const npcCat = (color: string, i: number): CatLook => ({
-  ...DEFAULT_CAT,
-  fur: FUR_COLORS[(i + 1) % FUR_COLORS.length],
-  body: color,
-  bodyLight: color,
-  scarf: SCARF_COLORS[i % SCARF_COLORS.length],
-})
+export const myLook: Look = { tint: null }
+
+export const TINTS = [
+  '#7ff6d0',
+  '#ffc078',
+  '#8ab4ff',
+  '#ff9db4',
+  '#b9a7d6',
+  '#9fd983',
+]
 
 /* ---------------- 트로피 ---------------- */
 
@@ -132,7 +137,7 @@ export const save = () => {
       KEY,
       JSON.stringify({
         done: allTasks().map((t) => [t.id, t.done]),
-        look: myCat,
+        look: myLook,
         trophies,
       }),
     )
@@ -147,14 +152,14 @@ export const load = () => {
     if (!raw) return
     const d = JSON.parse(raw) as {
       done?: [string, boolean][]
-      look?: CatLook
+      look?: Look
       trophies?: Trophy[]
     }
     if (d.done) {
       const byId = new Map(d.done)
       for (const t of allTasks()) if (byId.has(t.id)) t.done = !!byId.get(t.id)
     }
-    if (d.look) Object.assign(myCat, d.look)
+    if (d.look) Object.assign(myLook, d.look)
     if (d.trophies) {
       trophies.length = 0
       trophies.push(...d.trophies)

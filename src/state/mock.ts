@@ -75,6 +75,7 @@ export const mockProject = (): Project => ({
   name: '캡스톤 팀 프로젝트',
   goal: '팀 프로젝트 역할 분담 서비스 MVP + 발표',
   inviteCode: inviteCode(),
+  room: 0,
   dueAt: inDays(9),
   topics: [
     {
