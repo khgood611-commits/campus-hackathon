@@ -1,0 +1,86 @@
+import * as THREE from 'three'
+
+export interface World {
+  scene: THREE.Scene
+  camera: THREE.PerspectiveCamera
+  renderer: THREE.WebGLRenderer
+  /** 매 프레임 호출될 콜백 등록 */
+  onFrame: (fn: (dt: number) => void) => void
+  /** 월드 좌표를 화면 픽셀 좌표로 투영 (이름표 붙일 때 사용) */
+  project: (v: THREE.Vector3) => { x: number; y: number; visible: boolean }
+  start: () => void
+}
+
+export const createWorld = (mount: HTMLElement): World => {
+  const scene = new THREE.Scene()
+  scene.background = new THREE.Color('#0b0f1a')
+  scene.fog = new THREE.Fog('#0b0f1a', 18, 44)
+
+  const camera = new THREE.PerspectiveCamera(45, 1, 0.1, 200)
+  camera.position.set(0, 12, 14)
+
+  const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' })
+  renderer.setPixelRatio(Math.min(devicePixelRatio, 2))
+  renderer.shadowMap.enabled = true
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap
+  mount.appendChild(renderer.domElement)
+
+  // 조명: 밤 작업실 느낌 — 차가운 환경광 + 따뜻한 책상 조명
+  scene.add(new THREE.HemisphereLight('#6f8bd0', '#0a0d16', 1.1))
+
+  const key = new THREE.DirectionalLight('#dfe8ff', 1.5)
+  key.position.set(8, 14, 6)
+  key.castShadow = true
+  key.shadow.mapSize.set(1024, 1024)
+  key.shadow.camera.left = -18
+  key.shadow.camera.right = 18
+  key.shadow.camera.top = 18
+  key.shadow.camera.bottom = -18
+  scene.add(key)
+
+  const warm = new THREE.PointLight('#ffb86b', 40, 26, 2)
+  warm.position.set(-5, 5, -4)
+  scene.add(warm)
+
+  const resize = () => {
+    const w = mount.clientWidth || innerWidth
+    const h = mount.clientHeight || innerHeight
+    camera.aspect = w / h
+    camera.updateProjectionMatrix()
+    renderer.setSize(w, h, false)
+  }
+  resize()
+  addEventListener('resize', resize)
+
+  const frameFns: ((dt: number) => void)[] = []
+  const clock = new THREE.Clock()
+  let running = false
+
+  const loop = () => {
+    const dt = Math.min(clock.getDelta(), 0.05)
+    for (const fn of frameFns) fn(dt)
+    renderer.render(scene, camera)
+  }
+
+  const project = (v: THREE.Vector3) => {
+    const p = v.clone().project(camera)
+    return {
+      x: (p.x * 0.5 + 0.5) * renderer.domElement.clientWidth,
+      y: (-p.y * 0.5 + 0.5) * renderer.domElement.clientHeight,
+      visible: p.z < 1,
+    }
+  }
+
+  return {
+    scene,
+    camera,
+    renderer,
+    onFrame: (fn) => frameFns.push(fn),
+    project,
+    start: () => {
+      if (running) return
+      running = true
+      renderer.setAnimationLoop(loop)
+    },
+  }
+}
