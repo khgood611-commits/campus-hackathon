@@ -3,17 +3,13 @@
   "private": true,
   "version": "0.1.0",
   "type": "module",
-  "description": "무임승차 없는 팀플 - AI 역할 분담 + 3D 팀 작업실",
+  "description": "무임승차 없는 팀플 - AI 역할 분담 + 2D 픽셀 마을",
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview"
   },
-  "dependencies": {
-    "three": "^0.171.0"
-  },
   "devDependencies": {
-    "@types/three": "^0.171.0",
     "typescript": "^5.7.2",
     "vite": "^6.0.5"
   },

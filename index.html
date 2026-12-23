@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no" />
     <title>팀퀘스트 · 무임승차 없는 팀플</title>
-    <meta name="description" content="강점·약점·기피 업무까지 보고 AI가 역할을 공정하게 나눠줘요. 3D 작업실에 모여 진척도를 캐릭터 상태창으로 확인하세요." />
+    <meta name="description" content="강점·약점·기피 업무까지 보고 AI가 역할을 공정하게 나눠줘요. 픽셀 마을을 돌아다니고, 건물에 들어가면 회의와 작업이 시작됩니다." />
     <meta name="keywords" content="팀 프로젝트, 역할 분담, AI 역할 추천, 팀플, 진척도 관리, 3D 협업" />
     <meta name="theme-color" content="#0b0f1a" />
     <meta name="color-scheme" content="dark" />
@@ -15,7 +15,7 @@
     <meta property="og:site_name" content="팀퀘스트" />
     <meta property="og:locale" content="ko_KR" />
     <meta property="og:title" content="팀퀘스트 · 무임승차 없는 팀플" />
-    <meta property="og:description" content="PPT도 발표도 혼자 떠안지 않게. AI가 역량·선호·기피 업무를 보고 역할을 나누고, 3D 작업실에서 진척도를 같이 봅니다." />
+    <meta property="og:description" content="PPT도 발표도 혼자 떠안지 않게. AI가 역량·선호·기피 업무를 보고 역할을 나누고, 픽셀 마을에서 진척도를 같이 봅니다." />
     <meta name="twitter:card" content="summary_large_image" />
 
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
@@ -32,18 +32,16 @@
     />
   </head>
   <body>
-    <!-- 3D 작업실이 그려지는 캔버스 레이어 -->
+    <!-- 2D 게임 캔버스가 붙는 레이어 -->
     <div id="stage"></div>
-    <!-- 캐릭터 머리 위 이름표 / 말풍선 (3D 좌표를 화면 좌표로 투영해서 붙임) -->
-    <div id="tags"></div>
     <!-- HUD, 사이드바, 모달 같은 DOM UI -->
     <div id="app"></div>
 
     <noscript>
       <main style="max-width:640px;margin:48px auto;padding:0 20px;color:#e8edf7;font-family:sans-serif;line-height:1.7">
         <h1>팀퀘스트</h1>
-        <p>팀원의 강점·약점·경험·가용 시간·기피 업무를 AI가 분석해 역할을 공정하게 나눠주는 서비스예요.</p>
-        <p>3D 작업실을 보려면 JavaScript를 켜주세요.</p>
+        <p>팀원의 강점·약점·경험·가용 시간·기피 업무를 AI가 분석해 역할을 나누고, 진척도가 경험치가 되는 팀 프로젝트 서비스예요.</p>
+        <p>마을을 보려면 JavaScript를 켜주세요.</p>
       </main>
     </noscript>
 
