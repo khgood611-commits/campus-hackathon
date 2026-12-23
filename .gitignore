@@ -22,3 +22,7 @@ npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
 pnpm-debug.log*
+
+# 압축 파일 — 디자인 리소스 zip 은 같은 내용이 폴더로 풀려 있어 중복이고,
+# 깃에 넣으면 수정될 때마다 통째로 다시 저장돼 히스토리가 불어난다
+*.zip
