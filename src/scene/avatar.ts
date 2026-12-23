@@ -1,5 +1,5 @@
 import * as THREE from 'three'
-import { ROOM_HALF } from './room'
+import { ROOM_BOUNDS } from './room'
 
 /** 간단한 캡슐+구 캐릭터. 머리 위 이름표/말풍선은 DOM으로 따로 붙인다. */
 export class Avatar {
@@ -55,8 +55,8 @@ export class Avatar {
       this.bob += dt * 2
       this.head.position.y = 1.45 + Math.sin(this.bob) * 0.015
     }
-    p.x = THREE.MathUtils.clamp(p.x, -ROOM_HALF + 1, ROOM_HALF - 1)
-    p.z = THREE.MathUtils.clamp(p.z, -ROOM_HALF + 1, ROOM_HALF - 1)
+    p.x = THREE.MathUtils.clamp(p.x, -ROOM_BOUNDS.x, ROOM_BOUNDS.x)
+    p.z = THREE.MathUtils.clamp(p.z, -ROOM_BOUNDS.z, ROOM_BOUNDS.z)
     this.anchor.set(p.x, 2.15, p.z)
   }
 

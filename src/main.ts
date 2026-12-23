@@ -58,7 +58,7 @@ const wander = () => {
 
 /** 카메라는 내 캐릭터를 비스듬히 따라간다 */
 const camTarget = new THREE.Vector3()
-const camOffset = new THREE.Vector3(0, 11.5, 13)
+const camOffset = new THREE.Vector3(0, 13, 15)
 
 world.onFrame((dt) => {
   const myAvatar = avatars.get(me().id)
@@ -86,11 +86,11 @@ world.onFrame((dt) => {
     anchors.set(id, av.anchor)
   }
 
-  // 책상 모니터 밝기로 해당 역할의 진척도를 보여준다
+  // 책상 모니터 화면으로 해당 역할의 진척도를 보여준다
   for (const d of desks) {
     const subs = state.project.topics.flatMap((t) => t.subs).filter((s) => s.role === d.role)
     const avg = subs.length ? subs.reduce((a, s) => a + subProgress(s.id), 0) / subs.length : 0
-    d.panel.material.opacity = 0.2 + avg * 0.7
+    d.setProgress(avg)
   }
 
   if (myAvatar) {

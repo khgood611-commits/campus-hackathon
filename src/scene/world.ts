@@ -14,7 +14,8 @@ export interface World {
 export const createWorld = (mount: HTMLElement): World => {
   const scene = new THREE.Scene()
   scene.background = new THREE.Color('#0b0f1a')
-  scene.fog = new THREE.Fog('#0b0f1a', 18, 44)
+  // 창밖 야경까지 보여야 해서 안개는 멀리서만 걸리게 한다
+  scene.fog = new THREE.Fog('#0b0f1a', 38, 120)
 
   const camera = new THREE.PerspectiveCamera(45, 1, 0.1, 200)
   camera.position.set(0, 12, 14)
@@ -31,18 +32,21 @@ export const createWorld = (mount: HTMLElement): World => {
   // 조명: 밤 작업실 느낌 — 차가운 환경광 + 따뜻한 책상 조명
   scene.add(new THREE.HemisphereLight('#6f8bd0', '#0a0d16', 1.1))
 
-  const key = new THREE.DirectionalLight('#dfe8ff', 1.5)
-  key.position.set(8, 14, 6)
+  // 키라이트는 통창(북쪽) 방향에서 들어온다
+  const key = new THREE.DirectionalLight('#dfe8ff', 1.6)
+  key.position.set(5, 15, -20)
   key.castShadow = true
   key.shadow.mapSize.set(mobile ? 512 : 1024, mobile ? 512 : 1024)
-  key.shadow.camera.left = -18
-  key.shadow.camera.right = 18
-  key.shadow.camera.top = 18
-  key.shadow.camera.bottom = -18
+  key.shadow.camera.left = -20
+  key.shadow.camera.right = 20
+  key.shadow.camera.top = 20
+  key.shadow.camera.bottom = -20
+  key.shadow.camera.far = 60
   scene.add(key)
 
-  const warm = new THREE.PointLight('#ffb86b', 40, 26, 2)
-  warm.position.set(-5, 5, -4)
+  // 라운지(소파 · 러그) 쪽 따뜻한 조명
+  const warm = new THREE.PointLight('#ffb86b', 45, 24, 2)
+  warm.position.set(2, 3.2, 7)
   scene.add(warm)
 
   const resize = () => {
