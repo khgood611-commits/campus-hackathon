@@ -59,7 +59,7 @@ export const renderWorkspace = (ctx: HudCtx): HTMLElement => {
   const head = h('header', { class: 'hud' })
   head.innerHTML = `
     <span class="brand">모각팀플</span>
-    <span class="isle">${esc(inRoom ? ctx.roomName : '봄섬')}</span>
+    <span class="isle">${esc(inRoom ? ctx.roomName : '세 섬')}</span>
     <span class="stat" title="전체 진행률">
       <span class="bar"><i style="width:${pct(prog)}"></i></span><b>${pct(prog)}</b>
     </span>
@@ -79,7 +79,8 @@ export const renderWorkspace = (ctx: HudCtx): HTMLElement => {
     go.onclick = ctx.onOpenPanel
   } else {
     go.hidden = !ctx.near
-    go.textContent = ctx.near ? `${ctx.near.name} 들어가기 · E` : ''
+    const verb = ctx.near?.id === 'studio' ? '들어가기' : '열기'
+    go.textContent = ctx.near ? `${ctx.near.name} ${verb} · E` : ''
     go.onclick = ctx.onEnter
   }
   root.appendChild(go)
@@ -89,7 +90,7 @@ export const renderWorkspace = (ctx: HudCtx): HTMLElement => {
     ? '방향키 / WASD 로 이동 · 바닥을 탭하면 그쪽으로 걸어가요'
     : ctx.near
       ? ctx.near.desc
-      : '길을 탭하거나 드래그 · 방향키 / WASD — 건물 앞에서 E'
+      : '땅을 탭하거나 드래그 · 방향키 / WASD — 건물 앞에서 E'
   root.appendChild(hint)
 
   return root
@@ -98,25 +99,64 @@ export const renderWorkspace = (ctx: HudCtx): HTMLElement => {
 /* ---------------- 건물별 패널 ---------------- */
 
 export const placePanel = (id: string): { title: string; body: HTMLElement } => {
-  switch (id) {
-    case 'studio':
-      return { title: '작업실', body: studioPanel() }
-    case 'hall':
-      return { title: '회의실', body: hallPanel() }
-    case 'deck':
-      return { title: '발표관', body: deckPanel() }
-    case 'files':
-      return { title: '자료실', body: filesPanel() }
-    case 'gallery':
-      return { title: '기록관', body: galleryPanel() }
-    default:
-      return { title: '내 방', body: roomPanel() }
-  }
+  if (id === 'studio') return { title: '팀 작업실', body: studioPanel() }
+  if (id === 'guide') return { title: '안내 표지판', body: guidePanel() }
+  return { title: '내 방', body: roomPanel() }
 }
 
-/* ----- 작업실: 대주제 > 소주제 > 세부 작업 ----- */
+/** 작업실 안에서 탭으로 나눈다 — 건물을 여러 채 두는 대신 한곳에 모았다 */
+const TABS = [
+  ['tasks', '작업'],
+  ['team', '팀'],
+  ['chat', '회의'],
+  ['deck', '발표'],
+  ['files', '자료'],
+] as const
+
+type TabKey = (typeof TABS)[number][0]
+let tab: TabKey = 'tasks'
 
 const studioPanel = (): HTMLElement => {
+  const wrap = h('div')
+
+  const nav = h('nav', { class: 'tabs' })
+  nav.innerHTML = TABS.map(
+    ([k, label]) => `<button data-tab="${k}" aria-selected="${tab === k}">${label}</button>`,
+  ).join('')
+  nav.querySelectorAll<HTMLButtonElement>('button').forEach((b) => {
+    b.onclick = () => {
+      tab = b.dataset.tab as TabKey
+      emit()
+    }
+  })
+  wrap.appendChild(nav)
+
+  if (tab === 'tasks') wrap.appendChild(tasksTab())
+  else if (tab === 'team') wrap.appendChild(teamList())
+  else if (tab === 'chat') wrap.appendChild(hallPanel())
+  else if (tab === 'deck') wrap.appendChild(deckPanel())
+  else wrap.appendChild(filesPanel())
+
+  return wrap
+}
+
+const guidePanel = (): HTMLElement => {
+  const wrap = h('div')
+  wrap.innerHTML = `
+    <p class="lede">세 섬을 다리로 오갑니다.</p>
+    <div class="row-line"><b>왼쪽 섬 · 내 방</b><span>레벨 · 해금 · 트로피</span></div>
+    <div class="row-line"><b>오른쪽 섬 · 팀 작업실</b><span>고른 공간에서 작업</span></div>
+    <div class="row-line"><b>가운데 광장</b><span>여기 (시작점)</span></div>
+    <p class="lede" style="margin-top:14px">
+      땅을 탭하면 그쪽으로 걸어가고, 방향키 / WASD 로도 움직여요.
+      건물 앞에서 <b>E</b> 를 누르면 들어갑니다.
+    </p>`
+  return wrap
+}
+
+/* ----- 작업: 대주제 > 소주제 > 세부 작업 ----- */
+
+const tasksTab = (): HTMLElement => {
   const wrap = h('div')
 
   const remaining = allTasks()
@@ -140,11 +180,6 @@ const studioPanel = (): HTMLElement => {
   }
 
   wrap.appendChild(taskTree())
-
-  const team = h('details', { class: 'fold' })
-  team.innerHTML = '<summary>팀 현황</summary>'
-  team.appendChild(teamList())
-  wrap.appendChild(team)
   return wrap
 }
 
@@ -279,11 +314,6 @@ const hallPanel = (): HTMLElement => {
     if (e.key === 'Enter') send()
   }
   wrap.appendChild(row)
-
-  const team = h('details', { class: 'fold' })
-  team.innerHTML = '<summary>역할 배정 현황</summary>'
-  team.appendChild(teamList())
-  wrap.appendChild(team)
   return wrap
 }
 
@@ -473,6 +503,11 @@ const roomPanel = (): HTMLElement => {
   })
   spaces.appendChild(grid)
   wrap.appendChild(spaces)
+
+  const tro = h('details', { class: 'fold' })
+  tro.innerHTML = '<summary>트로피</summary>'
+  tro.appendChild(galleryPanel())
+  wrap.appendChild(tro)
 
   const list = h('div', { class: 'fold-body' })
   list.innerHTML = `<h4 class="sec">해금 목록</h4>

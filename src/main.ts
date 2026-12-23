@@ -2,6 +2,7 @@ import './style.css'
 
 import { loadActor } from './game/actor'
 import { createGame, type Game } from './game/engine'
+import { loadWorld } from './game/world'
 import { ROOMS, createRoom, type Room } from './game/interior'
 import type { Place } from './game/world'
 import { renderLanding } from './ui/landing'
@@ -57,7 +58,11 @@ const openPanel = () => {
     dlg?.remove()
     dlg = null
     openId = null
-    room?.setPaused(false)
+    if (room) room.setPaused(false)
+    else {
+      inside = null
+      render()
+    }
   })
   room?.setPaused(true)
   dlg.showModal()
@@ -65,22 +70,32 @@ const openPanel = () => {
 
 /* ---------------- 섬 <-> 건물 안 ---------------- */
 
+/**
+ * 팀 작업실만 '들어가는' 곳이다 — 프로젝트에서 고른 공간이 열린다.
+ * 내 방과 표지판은 그 자리에서 패널만 띄운다.
+ */
 const enterBuilding = () => {
   const p = game?.current()
   if (!p || room) return
   inside = p
+  if (p.id !== 'studio') {
+    openPanel()
+    render()
+    return
+  }
   game?.setHidden(true)
   room = createRoom(stage, state.project.room)
   render()
 }
 
 const leaveBuilding = () => {
-  if (!room) return
   dlg?.close()
-  room.destroy()
-  room = null
+  if (room) {
+    room.destroy()
+    room = null
+    game?.setHidden(false)
+  }
   inside = null
-  game?.setHidden(false)
   render()
 }
 
@@ -90,7 +105,7 @@ const ensureGame = async () => {
   if (game) return
   load()
   doneCount = allTasks().filter((t) => t.done).length
-  await loadActor()
+  await Promise.all([loadActor(96), loadWorld()])
   game = createGame(stage)
   game.onNear((p) => {
     near = p
@@ -106,7 +121,7 @@ const ensureGame = async () => {
       e.preventDefault()
       if (room) openPanel()
       else enterBuilding()
-    } else if (k === 'escape' && room && !dlg) {
+    } else if (k === 'escape' && inside && !dlg) {
       leaveBuilding()
     }
   })

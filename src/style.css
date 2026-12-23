@@ -841,3 +841,28 @@ small {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
+
+/* ---------------- 작업실 탭 ---------------- */
+
+.tabs {
+  display: flex;
+  gap: 4px;
+  margin-bottom: 14px;
+  border-bottom: 2px solid var(--line);
+  padding-bottom: 6px;
+}
+.tabs button {
+  flex: 1;
+  padding: 7px 0;
+  font-size: 12px;
+  border-radius: 9px;
+  box-shadow: none;
+  border-color: transparent;
+  background: transparent;
+  color: var(--muted);
+}
+.tabs button[aria-selected='true'] {
+  background: var(--dark);
+  border-color: var(--ink);
+  color: #fff;
+}
