@@ -10,7 +10,7 @@
  * 나머지는 정면 그림이다.
  */
 
-export type Motion = 'idle' | 'walk' | 'run' | 'wave' | 'work' | 'done'
+export type Motion = 'idle' | 'walk' | 'run' | 'wave' | 'work' | 'done' | 'sit'
 
 /** 스트립 한 프레임의 크기 (에셋을 다시 구우면 같이 바꿔야 한다) */
 const FRAME: Record<Motion, [number, number]> = {
@@ -20,6 +20,10 @@ const FRAME: Record<Motion, [number, number]> = {
   wave: [71, 124],
   work: [88, 125],
   done: [84, 173],
+  // 착석 — work 시트에서 책상 상판 위쪽만 잘라냈다.
+  // work 그림에는 책상이 같이 그려져 있어서, 배경에 이미 책상이 있는 자리에
+  // 그대로 쓰면 책상이 두 개로 겹친다.
+  sit: [88, 88],
 }
 
 /** 측면 그림이라 좌우 반전이 필요한 동작 */
@@ -30,6 +34,7 @@ const SIDE: Record<Motion, boolean> = {
   wave: false,
   work: false,
   done: false,
+  sit: false,
 }
 
 /** 초당 프레임 수 */
@@ -40,6 +45,7 @@ const FPS: Record<Motion, number> = {
   wave: 8,
   work: 5,
   done: 9,
+  sit: 5,
 }
 
 const FRAMES = 8

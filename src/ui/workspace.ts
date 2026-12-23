@@ -2,6 +2,7 @@ import { esc, h, initials, pct, timeText } from './dom'
 import { ROLES, roleMeta } from '../state/roles'
 import { suggestRebalance } from '../ai/assign'
 import type { Place } from '../game/world'
+import type { Interactable } from '../game/spaces'
 import { ROOMS } from '../game/interior'
 import {
   TINTS,
@@ -41,6 +42,10 @@ export interface HudCtx {
   near: Place | null
   /** 건물 안이라면 어떤 건물인지 */
   inside: Place | null
+  /** 공간 안에서 지금 가까이 있는 시설물 */
+  facility: Interactable | null
+  /** 앉아 있는지 */
+  seated: boolean
   roomName: string
   onEnter: () => void
   onOpenPanel: () => void
@@ -74,8 +79,11 @@ export const renderWorkspace = (ctx: HudCtx): HTMLElement => {
   root.appendChild(corner)
 
   const go = h('button', { class: 'go' })
-  if (inRoom && ctx.inside) {
-    go.textContent = `${ctx.inside.name} 열기 · E`
+  if (inRoom) {
+    // 시설물 근처에서만 안내가 뜬다. 아무것도 없는 자리에서는 아무 일도 하지 않는다
+    const label = ctx.seated ? '일어서기' : ctx.facility?.label
+    go.hidden = !label
+    go.textContent = label ? `E · ${label}` : ''
     go.onclick = ctx.onOpenPanel
   } else {
     go.hidden = !ctx.near
@@ -87,13 +95,137 @@ export const renderWorkspace = (ctx: HudCtx): HTMLElement => {
 
   const hint = h('aside', { class: 'tip' })
   hint.textContent = inRoom
-    ? '방향키 / WASD 로 이동 · 바닥을 탭하면 그쪽으로 걸어가요'
+    ? ctx.seated
+      ? '앉아 있는 중 — E 로 일어섭니다'
+      : '방향키 / WASD 로 이동 · 바닥을 탭하면 그쪽으로 걸어가요 · 0 으로 디버그'
     : ctx.near
       ? ctx.near.desc
       : '땅을 탭하거나 드래그 · 방향키 / WASD — 건물 앞에서 E'
   root.appendChild(hint)
 
   return root
+}
+
+/* ---------------- 시설물 -> 기존 패널 연결 ---------------- */
+
+/**
+ * 공간 안 시설물이 여는 패널.
+ * 새 페이지를 만들지 않고, 지금까지 쓰던 패널을 그대로 연결했다.
+ */
+export const facilityPanel = (action: string): { title: string; body: HTMLElement } => {
+  switch (action) {
+    case 'desk':
+      return { title: '내 책상', body: myDeskPanel() }
+    case 'board':
+      return { title: '팀 칠판', body: teamBoardPanel() }
+    case 'files':
+      return { title: '자료실', body: filesPanel() }
+    case 'meeting':
+      return { title: '회의 테이블', body: hallPanel() }
+    case 'present':
+      return { title: '발표 준비', body: deckPanel() }
+    case 'calendar':
+      return { title: '개인 일정', body: calendarPanel() }
+    case 'trophy':
+      return { title: '트로피 진열장', body: galleryPanel() }
+    case 'wardrobe':
+      return { title: '옷장', body: roomPanel() }
+    case 'memo':
+      return { title: '메모판', body: guidePanel() }
+    default:
+      return { title: '안내', body: guidePanel() }
+  }
+}
+
+/** 내 책상 — 나에게 배정된 세부 작업만 모아 본다 (store 단일 기준) */
+const myDeskPanel = (): HTMLElement => {
+  const wrap = h('div')
+  const meId = me().id
+  const meta = me().role ? roleMeta(me().role!) : undefined
+  const mine = allTasks().filter((t) => t.ownerId === meId)
+  const done = mine.filter((t) => t.done).length
+  const hours = mine.reduce((a, t) => a + t.hours, 0)
+  const doneHours = mine.filter((t) => t.done).reduce((a, t) => a + t.hours, 0)
+
+  wrap.innerHTML = `
+    <div class="row-line"><b>담당 역할</b><span>${meta ? `${meta.emoji} ${meta.label}` : '미배정'}</span></div>
+    <div class="row-line"><b>내 작업</b><span>${done} / ${mine.length}건 · ${doneHours}/${hours}h</span></div>
+    <div class="bar" style="width:100%;margin:10px 0 14px"><i style="width:${pct(hours ? doneHours / hours : 0)}"></i></div>`
+
+  if (!mine.length) {
+    const p = h('p', { class: 'lede' }, '아직 배정된 작업이 없어요. 팀 칠판에서 역할을 확인해 보세요.')
+    wrap.appendChild(p)
+    return wrap
+  }
+
+  for (const t of mine) {
+    const row = h('label', { class: `task ${t.done ? 'done' : ''}` })
+    row.innerHTML = `
+      <input type="checkbox" ${t.done ? 'checked' : ''} />
+      <span>${esc(t.title)}</span>
+      <span class="owner">${t.hours}h</span>`
+    row.querySelector<HTMLInputElement>('input')!.onchange = () => {
+      toggleTask(t.id)
+      save()
+    }
+    wrap.appendChild(row)
+  }
+
+  const note = h('p', { class: 'lede', style: 'margin-top:14px' },
+    '여기서 체크하면 팀 칠판과 전체 진행률에 바로 반영됩니다.')
+  wrap.appendChild(note)
+  return wrap
+}
+
+/** 팀 칠판 — 전체 진행률과 팀원별 현황 */
+const teamBoardPanel = (): HTMLElement => {
+  const wrap = h('div')
+  const tasks = allTasks()
+  const byCount = tasks.length ? tasks.filter((t) => t.done).length / tasks.length : 0
+
+  wrap.innerHTML = `
+    <div class="lvbig">
+      <b>${pct(overallProgress())}</b>
+      <div class="bar"><i style="width:${pct(overallProgress())}"></i></div>
+      <small>작업 시간 기준 · 건수 기준 ${pct(byCount)} (${tasks.filter((t) => t.done).length}/${tasks.length}건)</small>
+    </div>`
+
+  wrap.appendChild(teamList())
+
+  const left = tasks.filter((t) => !t.done)
+  const box = h('div', { class: 'fold-body' })
+  box.innerHTML = `<h4 class="sec">남은 작업 ${left.length}건</h4>` +
+    (left.length
+      ? left
+          .slice(0, 8)
+          .map(
+            (t) =>
+              `<div class="row-line"><b>${esc(t.title)}</b><span>${
+                t.ownerId ? esc(memberById(t.ownerId)?.name ?? '') : '공동'
+              } · ${t.hours}h</span></div>`,
+          )
+          .join('')
+      : '<p class="lede">모두 끝났어요.</p>')
+  wrap.appendChild(box)
+  return wrap
+}
+
+/** 개인 일정 — 마감일까지 남은 일수와 내 작업량 */
+const calendarPanel = (): HTMLElement => {
+  const wrap = h('div')
+  const d = daysLeft()
+  const mine = allTasks().filter((t) => t.ownerId === me().id && !t.done)
+  const hours = mine.reduce((a, t) => a + t.hours, 0)
+  const perDay = d > 0 ? (hours / d).toFixed(1) : '-'
+  wrap.innerHTML = `
+    <div class="lvbig"><b>D-${d < 0 ? `+${-d}` : d}</b>
+      <small>${new Date(state.project.dueAt).toLocaleDateString('ko-KR')} 마감</small></div>
+    <div class="row-line"><b>남은 내 작업</b><span>${mine.length}건 · ${hours}h</span></div>
+    <div class="row-line"><b>하루 평균 필요</b><span>${perDay}h</span></div>
+    <p class="lede" style="margin-top:14px">
+      업무별 개별 마감일은 아직 없습니다. 지금은 프로젝트 마감일 하나를 기준으로 계산합니다.
+    </p>`
+  return wrap
 }
 
 /* ---------------- 건물별 패널 ---------------- */
