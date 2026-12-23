@@ -85,8 +85,8 @@ export const renderWorkspace = (): HTMLElement => {
   }
   root.appendChild(side)
 
-  // 모바일에서 패널 토글
-  const toggle = h('button', { class: 'btn sm', style: 'position:absolute;right:14px;top:74px;display:none' }, '열기')
+  // 모바일에서 사이드바 접기/펼치기 (좁은 화면에선 패널이 3D 화면을 가려서 필요)
+  const toggle = h('button', { class: 'btn sm panel-toggle' }, state.panel ? '▼ 접기' : '▲ 작업 패널')
   toggle.onclick = () => setPanel(tab)
   root.appendChild(toggle)
 

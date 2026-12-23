@@ -19,10 +19,13 @@ export const createWorld = (mount: HTMLElement): World => {
   const camera = new THREE.PerspectiveCamera(45, 1, 0.1, 200)
   camera.position.set(0, 12, 14)
 
-  const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' })
-  renderer.setPixelRatio(Math.min(devicePixelRatio, 2))
+  // 폰에서는 해상도와 그림자 품질을 낮춘다 (3x 디스플레이를 그대로 그리면 프레임이 떨어짐)
+  const mobile = matchMedia('(hover: none)').matches || innerWidth < 860
+
+  const renderer = new THREE.WebGLRenderer({ antialias: !mobile, powerPreference: 'high-performance' })
+  renderer.setPixelRatio(Math.min(devicePixelRatio, mobile ? 1.5 : 2))
   renderer.shadowMap.enabled = true
-  renderer.shadowMap.type = THREE.PCFSoftShadowMap
+  renderer.shadowMap.type = mobile ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap
   mount.appendChild(renderer.domElement)
 
   // 조명: 밤 작업실 느낌 — 차가운 환경광 + 따뜻한 책상 조명
@@ -31,7 +34,7 @@ export const createWorld = (mount: HTMLElement): World => {
   const key = new THREE.DirectionalLight('#dfe8ff', 1.5)
   key.position.set(8, 14, 6)
   key.castShadow = true
-  key.shadow.mapSize.set(1024, 1024)
+  key.shadow.mapSize.set(mobile ? 512 : 1024, mobile ? 512 : 1024)
   key.shadow.camera.left = -18
   key.shadow.camera.right = 18
   key.shadow.camera.top = 18
