@@ -15,6 +15,28 @@ npm run dev      # http://localhost:5173
 npm run build    # 타입체크 + 프로덕션 빌드
 ```
 
+## 배포 (GitHub → Vercel)
+
+`main` 에 push하면 Vercel이 자동으로 빌드·배포합니다. 설정은 `vercel.json` 에 들어 있어요.
+
+| 항목 | 값 |
+| --- | --- |
+| Framework Preset | Vite (자동 감지) |
+| Install Command | `npm ci` |
+| Build Command | `npm run build` (타입체크 포함) |
+| Output Directory | `dist` |
+| Node | 20 이상 |
+
+**최초 연결 1회만:**
+
+1. [vercel.com/new](https://vercel.com/new) → GitHub 계정 연동 → 이 저장소 Import
+2. 설정은 `vercel.json` 을 읽어서 자동으로 채워지므로 그대로 Deploy
+3. 이후 `main` push → Production, 다른 브랜치/PR push → Preview URL 자동 생성
+
+> 환경변수는 아직 없음. 나중에 Supabase나 LLM API 키를 붙이면
+> Vercel 프로젝트 Settings → Environment Variables 에 넣고,
+> 클라이언트에서 쓸 값만 `VITE_` 접두사를 붙입니다 (접두사가 붙은 값은 번들에 그대로 노출되니 비밀키는 금지).
+
 ## 화면 흐름
 
 ```
